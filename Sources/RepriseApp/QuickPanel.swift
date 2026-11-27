@@ -95,6 +95,9 @@ struct QuickPanelView: View {
     @State private var filling: Prompt?
     @State private var values: [String: String] = [:]
     @FocusState private var focus: Field?
+    /// Names of blanks that were empty on the last attempt; a second attempt within 3 s goes anyway.
+    @State private var flagged: [String] = []
+    @State private var flaggedAt: Date?
 
     enum Field: Hashable { case search, variable(String) }
 
@@ -156,7 +159,8 @@ struct QuickPanelView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(results.enumerated()), id: \.element.id) { i, r in
-                        QuickRow(item: r, selected: i == index, project: model.project(r.projectID)?.name ?? "")
+                        QuickRow(item: r, selected: i == index, project: model.project(r.projectID)?.name ?? "",
+                                 projectColor: model.project(r.projectID)?.color ?? "#888888")
                             .id(r.id)
                             .onTapGesture { index = i; activate(paste: Prefs.autoPaste) }
                     }
@@ -177,7 +181,13 @@ struct QuickPanelView: View {
                 ForEach(Array(model.store.variables(p).enumerated()), id: \.element.id) { i, v in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(v.name).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Folio.slate)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(v.name).font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(flagged.contains(v.name) ? Folio.rubric : Folio.slate)
+                            if flagged.contains(v.name) {
+                                Text("empty · ↩ again to copy anyway").font(.system(size: 10.5)).foregroundStyle(Folio.slate)
+                            }
+                        }
                         if v.isChoice {
                             Picker("", selection: Binding(get: { values[v.name] ?? v.defaultValue }, set: { values[v.name] = $0 })) {
                                 ForEach(v.options, id: \.self) { Text($0).tag($0) }
@@ -185,7 +195,7 @@ struct QuickPanelView: View {
                             .labelsHidden()
                             .pickerStyle(.menu)
                         } else {
-                            TextField(v.defaultValue.isEmpty ? v.name : v.defaultValue,
+                            TextField(v.defaultValue,
                                       text: Binding(get: { values[v.name] ?? "" }, set: { values[v.name] = $0 }))
                                 .textFieldStyle(.roundedBorder)
                                 .focused($focus, equals: .variable(v.name))
@@ -304,7 +314,7 @@ struct QuickPanelView: View {
         if vars.isEmpty {
             finish(p, paste: paste)
         } else {
-            values = Prefs.lastValues(for: p.id)
+            values = Prefs.lastValues(for: p.id); flagged = []; flaggedAt = nil
             filling = p
             DispatchQueue.main.async { focus = .variable(vars.first(where: { !$0.isChoice })?.name ?? "") }
         }
@@ -317,6 +327,15 @@ struct QuickPanelView: View {
     }
 
     private func finish(_ p: Prompt, paste: Bool) {
+        let missing = model.store.variables(p).filter {
+            !$0.isChoice && $0.defaultValue.isEmpty && (values[$0.name] ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+        }.map(\.name)
+        if !missing.isEmpty, flaggedAt.map({ -$0.timeIntervalSinceNow > 3 }) ?? true {
+            flagged = missing; flaggedAt = Date()
+            focus = .variable(missing[0])
+            return
+        }
+        flagged = []; flaggedAt = nil
         let text = model.store.payload(p, values: values, includeAttachments: Prefs.includeAttachmentPaths, clipboard: Paster.clipboardString)
         Paster.copy(text)
         try? model.store.markUsed(p.id)
@@ -341,20 +360,23 @@ struct QuickRow: View {
     let item: PromptSummary
     let selected: Bool
     let project: String
+    var projectColor: String = "#888888"
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
-            ColorKey(hex: item.color, size: 6)
+            ColorKey(hex: projectColor, size: 6)
                 .frame(width: 20, alignment: .leading)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.title).font(.text(14.5, weight: selected ? .medium : .regular)).lineLimit(1)
+                    Text(item.title).font(.system(size: 13.5, weight: selected ? .medium : .regular)).lineLimit(1)
                         .foregroundStyle(Folio.ink)
                     if item.pinned { Image(systemName: "pin.fill").font(.system(size: 8.5)).foregroundStyle(Folio.slate) }
                     Spacer(minLength: 6)
-                    if item.isTemplate { Caps("template", size: 10) }
+                    if item.useCount > 0 {
+                        Text("\(item.useCount)×").font(.system(size: 11).monospacedDigit()).foregroundStyle(Folio.slate)
+                    }
                 }
-                Caps(project + (item.useCount > 0 ? " · played \(item.useCount)×" : ""), size: 10).lineLimit(1)
+                Text(project + (item.isTemplate ? " · template" : "")).font(.system(size: 11)).foregroundStyle(Folio.slate).lineLimit(1)
             }
         }
         .padding(.leading, 14)

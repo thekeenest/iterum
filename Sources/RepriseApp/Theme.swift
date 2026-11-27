@@ -2,60 +2,48 @@ import SwiftUI
 import AppKit
 import RepriseCore
 
-// MARK: Variants
+// MARK: Finish
 
-/// Reprise has one structure and a few finishes. Each release build picks its defaults from
-/// Info.plist (`RepriseFinish`, `RepriseAccent`, `RepriseLibrary`); Settings switches them live.
+/// Reprise has one structure and two finishes. Settings switches them live; Glass is the default.
 enum Finish: String, CaseIterable, Identifiable {
+    /// Floating panes over the blurred desktop; the page stays a calm, near-opaque sheet.
+    case glass = "Glass"
     /// Opaque warm-iron surfaces separated by hairlines.
     case solid = "Solid"
-    /// Floating Liquid Glass panes over the desktop, with gradient fills and lit edges.
-    case glass = "Glass"
     var id: String { rawValue }
     var blurb: String {
-        self == .solid ? "Opaque surfaces, hairline dividers." : "Floating translucent panes over your desktop."
+        self == .glass ? "Panes float over your desktop. The page stays calm and opaque." : "Opaque surfaces with hairline dividers."
     }
 }
 
-enum Accent: String, CaseIterable, Identifiable {
-    case coral = "Coral"
-    case wine = "Wine"
-    var id: String { rawValue }
-    /// (light, dark) for text-level accent, and for filled buttons.
-    var text: Style.Pair { self == .coral ? .init(light: "#B8321F", dark: "#EF6A52") : .init(light: "#8E1F38", dark: "#D0566B") }
-    var fill: Style.Pair { self == .coral ? .init(light: "#C2381F", dark: "#E85A40") : .init(light: "#7D1A2E", dark: "#8E2236") }
-}
-
-enum LibraryLayout: String, CaseIterable, Identifiable {
-    /// Sidebar of spaces and projects, then a list of prompts. Notes-style.
-    case columns = "Columns"
-    /// One outline: spaces, projects and their prompts in a single tree. More room for the page.
-    case outline = "Outline"
-    var id: String { rawValue }
-    var name: String { self == .columns ? "Two columns" : "One column" }
+/// The burgundy accent: a deep fill under white labels, a lighter wine for text on dark grounds.
+enum Wine {
+    static let text = Style.Pair(light: "#8E1F38", dark: "#DC6A7D")
+    static let fill = Style.Pair(light: "#7D1A2E", dark: "#8E2236")
 }
 
 enum Variant {
-    private static func read<T: RawRepresentable>(_ key: String, _ plist: String, _ fallback: T) -> T where T.RawValue == String {
-        if let raw = UserDefaults.standard.string(forKey: key), let v = T(rawValue: raw) { return v }
-        if let raw = Bundle.main.object(forInfoDictionaryKey: plist) as? String, let v = T(rawValue: raw) { return v }
-        return fallback
+    private(set) static var finish: Finish = {
+        if let raw = UserDefaults.standard.string(forKey: "finish"), let f = Finish(rawValue: raw) { return f }
+        return .glass
+    }()
+
+    /// Glass as drawn: the chosen finish, unless macOS is set to Reduce Transparency.
+    static var glass: Bool { finish == .glass && !reduceTransparency }
+    static var reduceTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+
+    @MainActor static func set(finish f: Finish) {
+        guard f != finish else { return }
+        AppModel.shared.flushSave()
+        finish = f
+        UserDefaults.standard.set(f.rawValue, forKey: "finish")
+        changed()
     }
 
-    private(set) static var finish: Finish = read("finish", "RepriseFinish", Finish.solid)
-    private(set) static var accent: Accent = read("accent", "RepriseAccent", Accent.coral)
-    private(set) static var library: LibraryLayout = read("libraryLayout", "RepriseLibrary", LibraryLayout.columns)
+    /// Changes whenever the drawn finish changes; the window rebuilds on it.
+    static var signature: String { glass ? "glass" : "solid" }
 
-    static var glass: Bool { finish == .glass }
-
-    static func set(finish f: Finish) { finish = f; UserDefaults.standard.set(f.rawValue, forKey: "finish"); changed() }
-    static func set(accent a: Accent) { accent = a; UserDefaults.standard.set(a.rawValue, forKey: "accent"); changed() }
-    static func set(library l: LibraryLayout) { library = l; UserDefaults.standard.set(l.rawValue, forKey: "libraryLayout"); changed() }
-
-    /// Changes whenever any variant changes; views key their identity on it.
-    static var signature: String { "\(finish.rawValue)-\(accent.rawValue)-\(library.rawValue)" }
-
-    private static func changed() { NotificationCenter.default.post(name: .variantDidChange, object: nil) }
+    static func changed() { NotificationCenter.default.post(name: .variantDidChange, object: nil) }
 }
 
 extension Notification.Name {
@@ -79,7 +67,6 @@ struct Style {
     var labelTracking: CGFloat = 0.8
     var labelWeight: Font.Weight = .medium
     var radius: CGFloat = 8
-    var detent = true
     var editorFont: EditorFont = .serif
     var editorSize: Double = 15
     var lineHeight: CGFloat = 1.45
@@ -92,12 +79,12 @@ struct Style {
         raised: .init(light: "#FFFFFF", dark: "#1F1E1C"),
         ink: .init(light: "#1B1A18", dark: "#ECE9E1"),
         slate: .init(light: "#5F5D57", dark: "#A6A39B"),
-        ash: .init(light: "#98958C", dark: "#6F6C65"),
+        ash: .init(light: "#77746D", dark: "#7D7A72"),
         onFill: .init(light: "#FFFFFF", dark: "#FFFFFF"),
-        ruleAlpha: (0.12, 0.10), washAlpha: (0.045, 0.055))
+        ruleAlpha: (0.13, 0.12), washAlpha: (0.045, 0.055))
 }
 
-/// The theme setting. Dark is the default in every design.
+/// The appearance setting, independent of the finish. Dark is the default.
 enum Look: String, CaseIterable, Identifiable {
     case dark = "Dark"
     case light = "Light"
@@ -134,16 +121,15 @@ enum Folio {
     static let nsPaperMid = dyn { s.paperMid }
     static let nsPaperDeep = dyn { s.paperDeep }
     static let nsRaised = dyn { s.raised }
-    static let nsFill = dyn { Variant.accent.fill }
+    static let nsFill = dyn { Wine.fill }
     static let nsOnFill = dyn { s.onFill }
     static let nsInk = dyn { s.ink }
     static let nsSlate = dyn { s.slate }
     static let nsAsh = dyn { s.ash }
     static let nsRule = dyn({ s.ink }, alpha: (s.ruleAlpha.light, s.ruleAlpha.dark))
-    static let nsRubric = dyn { Variant.accent.text }
+    static let nsRubric = dyn { Wine.text }
     static let nsWash = dyn({ s.ink }, alpha: (s.washAlpha.light, s.washAlpha.dark))
-    static let nsSelection = dyn({ Variant.accent.text }, alpha: (0.16, 0.28))
-    static let nsAccentSoft = dyn({ Variant.accent.text }, alpha: (0.35, 0.4))
+    static let nsSelection = dyn({ Wine.text }, alpha: (0.16, 0.28))
 
     static let paper = Color(nsColor: nsPaper)
     static let paperMid = Color(nsColor: nsPaperMid)
@@ -161,7 +147,12 @@ enum Folio {
     static let wash = Color(nsColor: nsWash)
 
     static var style: Style { .base }
+    /// One corner family per finish: controls, rows and fields.
     static var radius: CGFloat { Variant.glass ? 10 : style.radius }
+    static var rowRadius: CGFloat { Variant.glass ? 9 : 7 }
+    static var fieldRadius: CGFloat { Variant.glass ? 10 : 7 }
+    /// Height of the band that holds the window buttons and every pane's top controls.
+    static var bandHeight: CGFloat { Variant.glass ? 36 : 52 }
 }
 
 extension Font {
@@ -210,21 +201,6 @@ struct Hairline: View {
     }
 }
 
-/// The section mark under the title: a rule with a small accent detent.
-struct DetentRule: View {
-    var body: some View {
-        if Folio.style.detent {
-            HStack(spacing: 6) {
-                Hairline()
-                Circle().fill(Folio.rubric).frame(width: 4, height: 4)
-                Hairline()
-            }
-        } else {
-            Hairline()
-        }
-    }
-}
-
 /// Selection for list rows: a soft rounded fill, accent-tinted while the list has focus.
 struct SelectionBackground: View {
     var selected: Bool
@@ -260,20 +236,21 @@ struct VisualEffect: NSViewRepresentable {
         let v = NSVisualEffectView()
         v.material = material
         v.blendingMode = .behindWindow
-        v.state = .followsWindowActiveState
+        // Stay glass while another app is in front: beside a terminal, that is most of the day.
+        v.state = .active
         return v
     }
     func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
 }
 
-/// A surface region of the window. Solid: a flat ground. Glass: a floating pane with a
-/// top-lit gradient fill, a lit edge and a soft shadow, over the blurred desktop.
+/// A surface region of the window. Solid: a flat ground. Glass: the side panes float as
+/// glass over the blurred desktop; the page is a near-opaque sheet, because text is content.
 struct PaneBackground: View {
     enum Tone { case deep, mid, page }
     var tone: Tone
     var body: some View {
         if Variant.glass {
-            GlassPane(strong: tone == .page)
+            GlassPane(page: tone == .page)
         } else {
             switch tone {
             case .deep: Folio.paperDeep
@@ -285,26 +262,33 @@ struct PaneBackground: View {
 }
 
 struct GlassPane: View {
-    var strong = false
+    /// The reading surface: paper at high opacity instead of glass.
+    var page = false
     var radius: CGFloat = 18
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         let dark = scheme == .dark
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        shape
-            .fill(LinearGradient(colors: dark
-                                 ? [.white.opacity(strong ? 0.085 : 0.065), .white.opacity(strong ? 0.035 : 0.022)]
-                                 : [.white.opacity(strong ? 0.62 : 0.48), .white.opacity(strong ? 0.42 : 0.3)],
-                                 startPoint: .top, endPoint: .bottom))
-            .overlay(shape.strokeBorder(LinearGradient(colors: dark
-                                                       ? [.white.opacity(0.22), .white.opacity(0.04)]
-                                                       : [.white.opacity(0.9), .white.opacity(0.35)],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1))
-            .shadow(color: .black.opacity(dark ? 0.28 : 0.08), radius: 18, y: 8)
+        Group {
+            if page {
+                shape.fill(Folio.paper.opacity(dark ? 0.9 : 0.88))
+            } else {
+                shape.fill(LinearGradient(colors: dark
+                                          ? [.white.opacity(0.055), .white.opacity(0.025)]
+                                          : [.white.opacity(0.5), .white.opacity(0.34)],
+                                          startPoint: .top, endPoint: .bottom))
+            }
+        }
+        .overlay(shape.strokeBorder(LinearGradient(colors: dark
+                                                   ? [.white.opacity(0.2), .white.opacity(0.05)]
+                                                   : [.white.opacity(0.9), .white.opacity(0.4)],
+                                                   startPoint: .top, endPoint: .bottom), lineWidth: 1))
+        .shadow(color: .black.opacity(dark ? 0.25 : 0.07), radius: 16, y: 6)
     }
 }
 
-/// The window ground. Solid: the deepest paper. Glass: the desktop, blurred and toned down.
+/// The window ground. Solid: the deepest paper. Glass: the desktop, blurred and lightly toned.
+/// No glows: color in Reprise only marks identity or state.
 struct WindowGround: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
@@ -312,14 +296,9 @@ struct WindowGround: View {
             ZStack {
                 VisualEffect(material: scheme == .dark ? .hudWindow : .underWindowBackground)
                 LinearGradient(colors: scheme == .dark
-                               ? [Color.black.opacity(0.42), Color.black.opacity(0.62)]
-                               : [Color.white.opacity(0.10), Color.white.opacity(0.28)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                // A breath of the accent from one corner, as in the reference.
-                RadialGradient(colors: [Folio.fill.opacity(scheme == .dark ? 0.22 : 0.10), .clear],
-                               center: .bottomLeading, startRadius: 0, endRadius: 760)
-                RadialGradient(colors: [Color.white.opacity(scheme == .dark ? 0.05 : 0.12), .clear],
-                               center: .topTrailing, startRadius: 0, endRadius: 640)
+                               ? [Color.black.opacity(0.3), Color.black.opacity(0.44)]
+                               : [Color.white.opacity(0.08), Color.white.opacity(0.22)],
+                               startPoint: .top, endPoint: .bottom)
             }
         } else {
             Folio.paperDeep

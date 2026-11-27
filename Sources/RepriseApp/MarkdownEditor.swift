@@ -159,6 +159,9 @@ final class PromptTextView: NSTextView {
 /// Markdown + prompt-engineering aware highlighter, in the edition's inks.
 /// Structure is carried by weight and slate; rubric is reserved for blanks, the things you fill in.
 final class Highlighter {
+    /// `{{ name = default }}` or `{{ name: a | b }}` → 1: the name, 2: the default or the choices.
+    static let blankParts = try! NSRegularExpression(pattern: #"^\{\{\s*([^=:}\s]+)\s*(?:[=:]\s*(.*?))?\s*\}\}$"#)
+
     let base: [NSAttributedString.Key: Any]
     private let fontKind: EditorFont
     private let size: CGFloat
@@ -327,9 +330,33 @@ final class Highlighter {
                 } else if isBuiltin {
                     s.addAttributes([.foregroundColor: secondary, .font: monoStrong], range: r)
                 } else {
-                    s.addAttributes([.foregroundColor: rubric, .font: monoStrong,
-                                     .underlineStyle: NSUnderlineStyle.single.rawValue,
-                                     .underlineColor: Folio.nsAccentSoft], range: r)
+                    // The name is the blank: wine, semibold. Defaults and choices stay wine but
+                    // regular; braces and operators recede so long choice lists stay readable.
+                    s.addAttributes([.foregroundColor: tertiary, .font: mono], range: r)
+                    let nsInner = inner as NSString
+                    for m in Highlighter.blankParts.matches(in: inner, range: NSRange(location: 0, length: nsInner.length)) {
+                        let name = m.range(at: 1)
+                        if name.location != NSNotFound {
+                            s.addAttributes([.foregroundColor: rubric, .font: monoStrong],
+                                            range: NSRange(location: r.location + name.location, length: name.length))
+                        }
+                        let rest = m.range(at: 2)
+                        if rest.location != NSNotFound {
+                            let restText = nsInner.substring(with: rest) as NSString
+                            // Paint each value, skipping the "|" separators between choices.
+                            var i = 0
+                            for piece in restText.components(separatedBy: "|") {
+                                let len = (piece as NSString).length
+                                let trimmed = piece.trimmingCharacters(in: .whitespaces)
+                                if !trimmed.isEmpty {
+                                    let lead = (piece as NSString).range(of: trimmed).location
+                                    s.addAttribute(.foregroundColor, value: rubric,
+                                                   range: NSRange(location: r.location + rest.location + i + lead, length: (trimmed as NSString).length))
+                                }
+                                i += len + 1
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -10,7 +10,7 @@ enum Snapshot {
         ProcessInfo.processInfo.environment["REPRISE_SNAPSHOT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 
-    /// REPRISE_DEMO=panel|fill|harvest|new|settings|noinspector|nosidebar|folds|rename opens that surface on launch (for recording demos).
+    /// REPRISE_DEMO=panel|fill|harvest|new|settings|noinspector|nosidebar|folds|rename|copy opens that surface on launch (for recording demos).
     static func demoIfRequested() {
         if let title = ProcessInfo.processInfo.environment["REPRISE_SELECT"],
            let p = try? AppModel.shared.store.prompt(named: title) {
@@ -33,6 +33,7 @@ enum Snapshot {
             case "nosidebar": model.showSidebar = false
             case "folds":
                 for k in ["fold.files", "fold.agents", "fold.record"] { UserDefaults.standard.set(true, forKey: k) }
+            case "copy": model.copyCurrent()
             case "rename":
                 if let pr = model.projects.first { model.renaming = .project(pr.id) }
             default: break

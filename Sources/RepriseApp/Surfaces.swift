@@ -16,8 +16,8 @@ struct ControlShape: Shape {
     }
 }
 
-/// The filled accent button (New Prompt, Copy Prompt). On hover it lifts: the fill brightens,
-/// a glow in the accent appears beneath, a sheen sweeps across once, and it grows 3%.
+/// The filled wine button. There is one on screen at a time: Copy Prompt.
+/// Hover is quiet on purpose: the fill lifts a little, nothing moves.
 struct FilledButtonStyle: ButtonStyle {
     var height: CGFloat = 30
     var fontSize: CGFloat = 12.5
@@ -31,60 +31,33 @@ struct FilledButtonStyle: ButtonStyle {
         let height: CGFloat
         let fontSize: CGFloat
         @State private var hovering = false
-        @State private var sweep = false
 
         var body: some View {
             let shape = ControlShape()
             label
                 .font(.system(size: fontSize, weight: .semibold))
                 .foregroundStyle(Folio.onFill)
-                .padding(.horizontal, Variant.glass ? 15 : 13)
+                .padding(.horizontal, Variant.glass ? 14 : 12)
                 .frame(height: height)
                 .fixedSize()
                 .background {
                     ZStack {
                         shape.fill(Folio.fill)
-                        shape.fill(LinearGradient(colors: [.white.opacity(hovering ? 0.22 : 0.1), .white.opacity(0)],
-                                                  startPoint: .top, endPoint: .bottom))
-                        GeometryReader { g in
-                            LinearGradient(colors: [.clear, .white.opacity(0.32), .clear], startPoint: .leading, endPoint: .trailing)
-                                .frame(width: g.size.width * 0.45)
-                                .rotationEffect(.degrees(18))
-                                .offset(x: sweep ? g.size.width * 1.2 : -g.size.width * 0.6)
-                        }
-                        .clipShape(shape)
-                        .allowsHitTesting(false)
+                        shape.fill(Color.white.opacity(hovering && !pressed ? 0.08 : 0))
+                        shape.fill(Color.black.opacity(pressed ? 0.12 : 0))
                     }
                 }
-                .overlay(shape.stroke(.white.opacity(hovering ? 0.28 : 0.12), lineWidth: 1))
-                .shadow(color: Folio.fill.opacity(hovering ? 0.5 : 0), radius: hovering ? 12 : 0, y: hovering ? 4 : 0)
-                .scaleEffect(pressed ? 0.96 : hovering ? 1.03 : 1)
-                .animation(.spring(response: 0.3, dampingFraction: 0.68), value: hovering)
-                .animation(.spring(response: 0.2, dampingFraction: 0.8), value: pressed)
+                .overlay(shape.stroke(Color.white.opacity(0.1), lineWidth: 1))
+                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(.easeOut(duration: 0.08), value: pressed)
                 .contentShape(shape)
-                .onHover { h in
-                    hovering = h
-                    if h {
-                        sweep = false
-                        withAnimation(.easeOut(duration: 0.65)) { sweep = true }
-                    }
-                }
-                .environment(\.buttonHovering, hovering)
+                .onHover { hovering = $0 }
         }
     }
 }
 
-private struct ButtonHoveringKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues {
-    /// True while the enclosing styled button is hovered, so labels can animate (the + turns).
-    var buttonHovering: Bool {
-        get { self[ButtonHoveringKey.self] }
-        set { self[ButtonHoveringKey.self] = newValue }
-    }
-}
-
-/// Secondary actions: no border at rest in glass, a hairline in solid; on hover the fill
-/// rises and the edge takes the accent.
+/// Secondary actions (New Prompt, Harvest, Add Files): a hairline edge and a faint wash that
+/// deepens slightly on hover.
 struct GhostButtonStyle: ButtonStyle {
     var height: CGFloat = 28
     func makeBody(configuration: Configuration) -> some View {
@@ -103,18 +76,16 @@ struct GhostButtonStyle: ButtonStyle {
                 .padding(.horizontal, 11)
                 .frame(minWidth: height, minHeight: height)
                 .fixedSize()
-                .background(shape.fill(Folio.ink.opacity(hovering || pressed ? 0.09 : (Variant.glass ? 0.06 : 0))))
-                .overlay(shape.stroke(hovering ? Folio.rubric.opacity(0.7) : Folio.rule, lineWidth: 1))
-                .scaleEffect(pressed ? 0.97 : 1)
-                .animation(.easeOut(duration: 0.16), value: hovering)
+                .background(shape.fill(Folio.ink.opacity(pressed ? 0.12 : hovering ? 0.08 : (Variant.glass ? 0.05 : 0.025))))
+                .overlay(shape.stroke(Folio.rule, lineWidth: 1))
+                .animation(.easeOut(duration: 0.12), value: hovering)
                 .contentShape(shape)
                 .onHover { hovering = $0 }
-                .environment(\.buttonHovering, hovering)
         }
     }
 }
 
-/// A glyph-only button: slate at rest, ink in a soft circle on hover.
+/// A glyph-only button: slate at rest; on hover the glyph turns ink over a faint circle.
 struct IconButtonStyle: ButtonStyle {
     var size: CGFloat = 28
     func makeBody(configuration: Configuration) -> some View {
@@ -130,57 +101,62 @@ struct IconButtonStyle: ButtonStyle {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(hovering ? Folio.ink : Folio.slate)
                 .frame(width: size, height: size)
-                .background(Circle().fill(Folio.ink.opacity(hovering || pressed ? 0.1 : 0)).scaleEffect(hovering ? 1 : 0.6))
-                .scaleEffect(pressed ? 0.92 : 1)
-                .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
+                .background(Circle().fill(Folio.ink.opacity(pressed ? 0.14 : hovering ? 0.08 : 0)))
+                .animation(.easeOut(duration: 0.12), value: hovering)
                 .contentShape(Circle())
                 .onHover { hovering = $0 }
         }
     }
 }
 
-/// "+ New Prompt", top right of the window. The plus turns a quarter on hover.
+/// "+ New Prompt": always visible, but secondary. Copy is the one filled button.
 struct NewPromptButton: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Button { model.newPrompt() } label: { NewPromptLabel() }
-            .buttonStyle(FilledButtonStyle())
-            .help("New prompt (⌘N)")
-    }
-}
-
-private struct NewPromptLabel: View {
-    @Environment(\.buttonHovering) private var hovering
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "plus")
-                .font(.system(size: 11.5, weight: .bold))
-                .rotationEffect(.degrees(hovering ? 90 : 0))
-                .scaleEffect(hovering ? 1.18 : 1)
-            Text("New Prompt")
+        Button { model.newPrompt() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(Folio.rubric)
+                Text("New Prompt")
+            }
         }
+        .buttonStyle(GhostButtonStyle(height: 28))
+        .help("New prompt (⌘N)")
     }
 }
 
-/// The primary action: blanks filled, includes expanded, file paths appended. Hugs its label.
+/// The primary action: blanks filled, includes expanded, file paths appended. It answers in
+/// place: "Copied", or how many blanks are still empty. Its width never changes.
 struct CopyButton: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Button { model.copyCurrent() } label: { CopyLabel() }
+        Button { model.copyCurrent() } label: { CopyLabel(state: model.copyState) }
             .buttonStyle(FilledButtonStyle(height: 32, fontSize: 12.5))
             .help(model.attachments.isEmpty ? "Copy with the blanks filled in (⌘↩)"
                                             : "Copy with the blanks filled in and the file paths appended (⌘↩)")
+            .accessibilityLabel("Copy Prompt")
     }
 }
 
 private struct CopyLabel: View {
-    @Environment(\.buttonHovering) private var hovering
+    let state: AppModel.CopyState
     var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "doc.on.doc.fill").font(.system(size: 11))
-                .offset(y: hovering ? -1 : 0)
-            Text("Copy Prompt")
-            Text("⌘↩").font(.system(size: 11, weight: .medium).monospacedDigit()).opacity(0.72)
+        let copied = state == .copied
+        let missing: Int? = { if case .missing(let m) = state { return m.count }; return nil }()
+        ZStack {
+            HStack(spacing: 7) {
+                Image(systemName: "doc.on.doc.fill").font(.system(size: 11))
+                Text("Copy Prompt")
+                Text("⌘↩").font(.system(size: 11, weight: .medium).monospacedDigit()).opacity(0.72)
+            }
+            .opacity(copied || missing != nil ? 0 : 1)
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                Text("Copied")
+            }
+            .opacity(copied ? 1 : 0)
+            if let missing {
+                Text(missing == 1 ? "1 blank empty" : "\(missing) blanks empty")
+            }
         }
     }
 }
@@ -198,81 +174,147 @@ struct InspectorView: View {
     @AppStorage("fold.record") private var openRecord = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Caps("Blanks", color: Folio.ink, size: 11)
-                    Spacer()
-                    if !model.blanks.isEmpty { Caps("\(model.blanks.count)") }
-                }
-                .padding(.bottom, 12)
-
-                if model.blanks.isEmpty {
-                    Text("No blanks. Copy takes the prompt as written.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Folio.slate)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(model.blanks) { v in BlankField(variable: v, focused: $focused) }
-                    }
-                }
-                CopyButton().padding(.top, 16)
-
-                VStack(alignment: .leading, spacing: 0) {
-                    Fold(title: "Includes", detail: model.includes.isEmpty ? "none" : "\(model.includes.count)", open: $openIncludes) {
-                        IncludesSection(names: model.includes)
-                    }
-                    Fold(title: "Files & links", detail: model.attachments.isEmpty ? "none" : "\(model.attachments.count)", open: $openFiles) {
-                        FilesSection(attachments: model.attachments)
-                    }
-                    Fold(title: "Agents", detail: prompt.exportCommand ? "/\(prompt.slug)" : "off", open: $openAgents) {
-                        PublishSection(prompt: prompt)
-                    }
-                    Fold(title: "Record", detail: prompt.useCount > 0 ? "played \(prompt.useCount)×" : "never played", open: $openRecord) {
-                        RecordSection(prompt: prompt)
-                    }
-                }
-                .padding(.top, 26)
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button { model.showMargin = false } label: { Image(systemName: "sidebar.right") }
+                    .buttonStyle(IconButtonStyle(size: 26))
+                    .help("Hide the inspector (⌥⌘0)")
+                    .accessibilityLabel("Hide the inspector")
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 18)
+            .padding(.horizontal, 10)
+            .frame(height: Folio.bandHeight)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Caps("Blanks", color: Folio.ink, size: 11)
+                        Spacer()
+                        if !model.blanks.isEmpty { Caps("\(model.blanks.count)") }
+                    }
+                    .padding(.bottom, 12)
+                    .help("⌘J jumps to the first empty blank. Tab moves between them.")
+
+                    if model.blanks.isEmpty {
+                        Text("No blanks. Copy takes the prompt as written.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Folio.slate)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if model.blanks.count > 5 {
+                        ScrollView { fields.padding(.vertical, 2) }
+                            .frame(maxHeight: 330)
+                            .scrollIndicators(.automatic)
+                    } else {
+                        fields
+                    }
+                    CopyButton().padding(.top, 16)
+                    note
+
+                    VStack(alignment: .leading, spacing: 0) {
+                        Fold(title: "Includes", detail: model.includes.isEmpty ? "none" : "\(model.includes.count)", open: $openIncludes) {
+                            IncludesSection(names: model.includes)
+                        }
+                        Fold(title: "Files & links", detail: model.attachments.isEmpty ? "none" : "\(model.attachments.count)", open: $openFiles) {
+                            FilesSection(attachments: model.attachments)
+                        }
+                        Fold(title: "Agents", detail: prompt.exportCommand ? "/\(prompt.slug)" : "off", open: $openAgents,
+                             toggle: Binding(get: { prompt.exportCommand }, set: { _ in model.toggleAgentCommand(prompt.id) })) {
+                            PublishSection(prompt: prompt)
+                        }
+                        Fold(title: "History", detail: prompt.useCount > 0 ? "played \(prompt.useCount)×" : "never played", open: $openRecord) {
+                            RecordSection(prompt: prompt)
+                        }
+                    }
+                    .padding(.top, 24)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 18)
+            }
+            .scrollIndicators(.never)
         }
-        .scrollIndicators(.never)
+        .onChange(of: model.focusRequest.token) { focusIfAsked() }
+        .onAppear { focusIfAsked() }
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(model.blanks) { v in BlankField(variable: v, focused: $focused) }
+        }
+    }
+
+    /// One quiet line under Copy, only when there is something to say.
+    @ViewBuilder private var note: some View {
+        switch model.copyState {
+        case .missing(let names):
+            Text("Fill “\(names[0])”\(names.count > 1 ? " and \(names.count - 1) more" : ""), or press ⌘↩ again to copy anyway.")
+                .font(.system(size: 11.5)).foregroundStyle(Folio.slate)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+                .transition(.opacity)
+        case .hint(let text):
+            Text(text)
+                .font(.system(size: 11.5)).foregroundStyle(Folio.slate)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+                .transition(.opacity)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func focusIfAsked() {
+        if case .blank(let name) = model.focusRequest.target, model.focusRequest.token > 0 {
+            DispatchQueue.main.async { focused = name }
+        }
     }
 }
 
-/// A folded section: one quiet line until opened.
+/// A folded section: one quiet line until opened. An optional switch sits on the line itself.
 struct Fold<Content: View>: View {
     let title: String
     let detail: String
     @Binding var open: Bool
+    var toggle: Binding<Bool>? = nil
     @ViewBuilder var content: Content
     @State private var hovering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Hairline()
-            Button { withAnimation(.easeOut(duration: 0.18)) { open.toggle() } } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Folio.slate)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .frame(width: 10)
-                    Caps(title, color: hovering ? Folio.ink : Folio.ink.opacity(0.85), size: 11)
-                    Spacer(minLength: 8)
-                    Text(detail)
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(Folio.slate)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+            HStack(spacing: 8) {
+                Button { withAnimation(.easeOut(duration: 0.18)) { open.toggle() } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Folio.slate)
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                            .frame(width: 10)
+                        Caps(title, color: hovering ? Folio.ink : Folio.ink.opacity(0.85), size: 11)
+                        Spacer(minLength: 8)
+                        if toggle == nil {
+                            Text(detail)
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(Folio.slate)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    .frame(height: 36)
+                    .contentShape(Rectangle())
                 }
-                .frame(height: 36)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .onHover { hovering = $0 }
+                .accessibilityLabel("\(title), \(detail)")
+                .accessibilityHint(open ? "Folds this section" : "Unfolds this section")
+                if let toggle {
+                    Toggle("", isOn: toggle)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .labelsHidden()
+                        .help(toggle.wrappedValue ? "Unpublish the slash command (⇧⌘T)" : "Publish as a slash command (⇧⌘T)")
+                }
             }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
             if open {
                 content
                     .padding(.leading, 18)
@@ -290,11 +332,20 @@ struct BlankField: View {
 
     var body: some View {
         let isFocused = focused.wrappedValue == variable.name
-        let shape = RoundedRectangle(cornerRadius: Variant.glass ? 10 : 7, style: .continuous)
+        let value = model.fillValues[variable.name] ?? ""
+        let flagged: Bool = { if case .missing(let m) = model.copyState { return m.contains(variable.name) }; return false }()
+        let shape = RoundedRectangle(cornerRadius: Folio.fieldRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 5) {
-            Text(variable.name)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isFocused ? Folio.ink : Folio.slate)
+            HStack(alignment: .firstTextBaseline) {
+                Text(variable.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isFocused ? Folio.ink : Folio.slate)
+                Spacer(minLength: 6)
+                // Say plainly when the default will be used, so it can't be mistaken for a hint.
+                if !variable.isChoice, value.isEmpty, !variable.defaultValue.isEmpty {
+                    Text("default").font(.system(size: 10.5)).foregroundStyle(Folio.slate)
+                }
+            }
             if variable.isChoice {
                 let current = model.fillValues[variable.name] ?? variable.defaultValue
                 Menu {
@@ -318,8 +369,9 @@ struct BlankField: View {
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .buttonStyle(.plain)
+                .accessibilityLabel(variable.name)
             } else {
-                TextField(variable.defaultValue.isEmpty ? "Type a value" : variable.defaultValue,
+                TextField(variable.defaultValue,
                           text: Binding(get: { model.fillValues[variable.name] ?? "" },
                                         set: { model.fillValues[variable.name] = $0 }),
                           axis: .vertical)
@@ -328,11 +380,14 @@ struct BlankField: View {
                     .foregroundStyle(Folio.ink)
                     .lineLimit(1...6)
                     .focused(focused, equals: variable.name)
+                    .onSubmit { model.focusNextBlank(after: variable.name) }
+                    .onExitCommand { model.requestFocus(.list) }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
                     .background(FieldFill(), in: shape)
-                    .overlay(shape.strokeBorder(isFocused ? Folio.rubric : Folio.rule, lineWidth: 1))
+                    .overlay(shape.strokeBorder(isFocused || flagged ? Folio.rubric : Folio.rule, lineWidth: flagged ? 1.5 : 1))
                     .animation(.easeOut(duration: 0.15), value: isFocused)
+                    .accessibilityLabel(variable.name)
             }
         }
     }
@@ -362,7 +417,6 @@ struct PromptActions: View {
             Button(prompt.pinned ? "Unpin" : "Pin") { model.togglePin(prompt.id) }
             Button("Duplicate") { model.duplicate(prompt.id) }
             MoveMenu(promptID: prompt.id, current: prompt.projectID)
-            Button("Shuffle Color") { model.update { $0.color = Palette.random() } }
             Divider()
             Button("Copy Template Source") { model.copyRaw(prompt.id) }
             Button(prompt.exportCommand ? "Unpublish Slash Command" : "Publish as Slash Command") { model.toggleAgentCommand(prompt.id) }
@@ -418,6 +472,7 @@ struct ActionsButton: View {
         .buttonStyle(IconButtonStyle())
         .fixedSize()
         .help("Pin, duplicate, move, publish, history, trash")
+        .accessibilityLabel("More actions")
     }
 }
 

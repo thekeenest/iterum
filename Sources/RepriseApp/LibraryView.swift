@@ -5,12 +5,14 @@ import RepriseCore
 // hold Projects (Daily Agent Work, Deep Dives). Every prompt lives in one project.
 // Both levels are created, renamed, recolored, moved and deleted right here in the sidebar.
 
-// MARK: Sidebar (both layouts)
+// MARK: Sidebar
 
+/// One outline: spaces, their projects, and each project's prompts. Fully keyboard driven:
+/// ⌘K searches, ↓ or ↩ moves into the outline, ↑↓ pick a prompt, ↩ goes to its blanks.
 struct LibrarySidebar: View {
     @Environment(AppModel.self) private var model
-    /// Outline layout: projects unfold to show their prompts, and there is no separate list.
-    var outline: Bool
+    @FocusState private var listFocused: Bool
+    @AppStorage("harvestHintDone") private var harvestHintDone = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,73 +23,119 @@ struct LibrarySidebar: View {
                 }
                 .buttonStyle(IconButtonStyle(size: 26))
                 .help("Hide the sidebar (⌃⌘S)")
+                .accessibilityLabel("Hide the sidebar")
             }
             .padding(.horizontal, 10)
-            .frame(height: 44)
+            .frame(height: Folio.bandHeight)
 
-            SearchField()
+            SearchField { enterList() }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
 
-            if outline { FilterChips().padding(.horizontal, 12).padding(.bottom, 8) }
+            FilterChips().padding(.horizontal, 12).padding(.bottom, 8)
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) {
-                    if !outline {
-                        SectionLabel(title: "Library")
-                        ScopeRow(title: "All Prompts", icon: "tray.full", scope: .all, key: "all")
-                        ScopeRow(title: "Pinned", icon: "pin", scope: .pinned, key: "pinned")
-                        ScopeRow(title: "Templates", icon: "curlybraces", scope: .templates, key: "templates")
-                        ScopeRow(title: "Recently Used", icon: "clock", scope: .recent, key: "recent")
-                    }
-                    SectionLabel(title: "Spaces") {
-                        Button { model.namingRequest = .init(kind: .newSpace) } label: {
-                            Image(systemName: "plus").font(.system(size: 10.5, weight: .bold))
-                        }
-                        .buttonStyle(IconButtonStyle(size: 22))
-                        .help("New space (⌥⌘N): a broad area such as Engineering, Research or a client")
-                    }
-                    ForEach(model.spaces) { space in
-                        SpaceGroup(space: space, outline: outline)
-                    }
-                    if model.spaces.isEmpty {
-                        Text("Spaces hold your projects. Make one with +.")
-                            .font(.system(size: 11.5)).foregroundStyle(Folio.slate)
-                            .padding(.horizontal, 14).padding(.vertical, 6)
-                    }
-                    Color.clear.frame(height: 10)
-                    ScopeRow(title: "Trash", icon: "trash", scope: .trash, key: "trash")
-                        .contextMenu {
-                            if (model.counts["trash"] ?? 0) > 0 {
-                                Button("Empty Trash", role: .destructive) { model.emptyTrash() }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        SectionLabel(title: "Spaces") {
+                            Button { model.namingRequest = .init(kind: .newSpace) } label: {
+                                Image(systemName: "plus").font(.system(size: 10.5, weight: .semibold))
                             }
+                            .buttonStyle(IconButtonStyle(size: 22))
+                            .help("New space (⌥⌘N): a broad area such as Engineering, Research or a client")
+                            .accessibilityLabel("New space")
                         }
-                    if outline && model.scope == .trash {
-                        ForEach(model.items) { OutlinePromptRow(item: $0, indent: 30) }
+                        ForEach(model.spaces) { space in
+                            SpaceGroup(space: space)
+                        }
+                        if model.spaces.isEmpty {
+                            Text("Spaces hold your projects. Make one with +.")
+                                .font(.system(size: 11.5)).foregroundStyle(Folio.slate)
+                                .padding(.horizontal, 14).padding(.vertical, 6)
+                        } else if model.filtering && model.scope != .trash && model.items.isEmpty {
+                            Text(model.query.isEmpty ? "Nothing here yet." : "Nothing matches “\(model.query)”.")
+                                .font(.system(size: 12)).foregroundStyle(Folio.slate)
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                        }
+                        Color.clear.frame(height: 10)
+                        TrashRow()
+                            .contextMenu {
+                                if (model.counts["trash"] ?? 0) > 0 {
+                                    Button("Empty Trash", role: .destructive) { model.emptyTrash() }
+                                }
+                            }
+                        if model.scope == .trash {
+                            ForEach(model.items) { OutlinePromptRow(item: $0, indent: 36) }
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 12)
+                }
+                .scrollIndicators(.never)
+                .focusable()
+                .focused($listFocused)
+                .focusEffectDisabled()
+                .onMoveCommand { dir in
+                    switch dir {
+                    case .down: step(1)
+                    case .up: step(-1)
+                    default: break
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 12)
+                .onKeyPress(.return) { model.fillOrCopy(); return .handled }
+                .onChange(of: model.selectedID) { _, id in
+                    if let id { withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id) } }
+                }
             }
-            .scrollIndicators(.never)
 
-            HStack(spacing: 4) {
-                Button { model.showHarvest = true } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                if !harvestHintDone {
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("Find the prompts you keep retyping in Claude Code and Codex.")
+                            .font(.system(size: 11.5)).foregroundStyle(Folio.slate)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button { harvestHintDone = true } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)) }
+                            .buttonStyle(IconButtonStyle(size: 18))
+                            .help("Hide this note")
+                            .accessibilityLabel("Hide this note")
+                    }
+                }
+                Button { harvestHintDone = true; model.showHarvest = true } label: {
                     Label("Harvest", systemImage: "arrow.down.to.line").font(.system(size: 12))
                 }
                 .buttonStyle(GhostButtonStyle(height: 26))
                 .help("Find the prompts you keep retyping in Claude Code and Codex (⇧⌘H)")
-                Spacer()
             }
             .padding(.horizontal, 12)
-            .frame(height: 46)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onChange(of: model.focusRequest.token) {
+            if model.focusRequest.target == .list { listFocused = true }
+        }
+    }
+
+    /// From search into the outline: the first match, ready for ↑↓ and ↩.
+    private func enterList() {
+        if model.selectedID == nil || !model.visiblePromptIDs.contains(model.selectedID!) {
+            model.selectedID = model.visiblePromptIDs.first
+        }
+        listFocused = true
+    }
+
+    private func step(_ d: Int) {
+        let ids = model.visiblePromptIDs
+        guard !ids.isEmpty else { return }
+        let i = model.selectedID.flatMap { ids.firstIndex(of: $0) } ?? (d > 0 ? -1 : ids.count)
+        model.selectedID = ids[max(0, min(ids.count - 1, i + d))]
     }
 }
 
 struct SearchField: View {
     @Environment(AppModel.self) private var model
     @FocusState private var focused: Bool
+    var enterList: () -> Void = {}
 
     var body: some View {
         @Bindable var model = model
@@ -98,12 +146,15 @@ struct SearchField: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
                 .focused($focused)
-                .onSubmit { if let first = model.items.first { model.selectedID = first.id } }
+                .onSubmit(enterList)
+                .onKeyPress(.downArrow) { enterList(); return .handled }
+                .onExitCommand { if !model.query.isEmpty { model.query = "" } else { enterList() } }
             if model.query.isEmpty {
-                Text("⌘K").font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Folio.ash)
+                Text("⌘K").font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Folio.slate.opacity(0.8))
             } else {
                 Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(Folio.ash)
+                    .accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, 10)
@@ -142,7 +193,7 @@ struct SidebarRowChrome: ViewModifier {
     var indent: CGFloat = 0
     @State private var hovering = false
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Variant.glass ? 9 : 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Folio.rowRadius, style: .continuous)
         content
             .padding(.leading, 10 + indent)
             .padding(.trailing, 10)
@@ -153,28 +204,26 @@ struct SidebarRowChrome: ViewModifier {
     }
 }
 
-struct ScopeRow: View {
+/// Trash. Click to list what's in it under the row; click again to go back.
+struct TrashRow: View {
     @Environment(AppModel.self) private var model
-    let title: String
-    let icon: String
-    let scope: PromptScope
-    let key: String
-
     var body: some View {
-        let selected = model.scope == scope
+        let selected = model.scope == .trash
         HStack(spacing: 9) {
-            Image(systemName: icon)
+            Image(systemName: "trash")
                 .font(.system(size: 12))
                 .foregroundStyle(selected ? Folio.rubric : Folio.slate)
                 .frame(width: 16)
-            Text(title).font(.system(size: 13)).foregroundStyle(Folio.ink)
+            Text("Trash").font(.system(size: 13)).foregroundStyle(Folio.ink)
             Spacer(minLength: 6)
-            if let n = model.counts[key], n > 0 {
+            if let n = model.counts["trash"], n > 0 {
                 Text(n.formatted()).font(.system(size: 11).monospacedDigit()).foregroundStyle(Folio.slate)
             }
         }
         .modifier(SidebarRowChrome(selected: selected))
-        .onTapGesture { model.scope = model.scope == scope && scope == .trash && Variant.library == .outline ? .all : scope }
+        .onTapGesture { model.scope = selected ? .all : .trash }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -182,7 +231,6 @@ struct ScopeRow: View {
 struct SpaceGroup: View {
     @Environment(AppModel.self) private var model
     let space: Space
-    let outline: Bool
     @State private var hovering = false
 
     var body: some View {
@@ -218,38 +266,26 @@ struct SpaceGroup: View {
                     }
                     .buttonStyle(IconButtonStyle(size: 20))
                     .help("New project in \(space.name)")
+                    .accessibilityLabel("New project in \(space.name)")
                     Menu { SpaceMenu(space: space) } label: {
                         Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold))
                     }
                     .menuStyle(.button).menuIndicator(.hidden).buttonStyle(IconButtonStyle(size: 20)).fixedSize()
                     .help("Rename, recolor or delete this space")
-                } else if !outline {
-                    let n = projects.reduce(0) { $0 + (model.counts["p\($1.id)"] ?? 0) }
-                    if n > 0 { Text(n.formatted()).font(.system(size: 11).monospacedDigit()).foregroundStyle(Folio.ash) }
+                    .accessibilityLabel("Space actions")
                 }
             }
             .padding(.leading, -4)
-            .modifier(SidebarRowChrome(selected: model.scope == .space(space.id)))
-            .onTapGesture { if !outline { model.scope = .space(space.id) } else { model.toggleFold(space: space.id) } }
+            .modifier(SidebarRowChrome(selected: false))
             .onTapGesture(count: 2) { model.renaming = .space(space.id) }
+            .onTapGesture { model.toggleFold(space: space.id) }
             .contextMenu { SpaceMenu(space: space) }
+            .help("Double-click to rename. Right-click for more.")
+            .accessibilityAddTraits(.isButton)
 
             if !folded {
                 ForEach(projects) { p in
-                    ProjectRow(project: p, outline: outline)
-                }
-                if hovering && !outline {
-                    Button { model.namingRequest = .init(kind: .newProject(spaceID: space.id)) } label: {
-                        HStack(spacing: 9) {
-                            Image(systemName: "plus").font(.system(size: 9.5, weight: .bold)).frame(width: 10)
-                            Text("New Project").font(.system(size: 12))
-                        }
-                        .foregroundStyle(Folio.slate)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .modifier(SidebarRowChrome(selected: false, indent: 14))
-                    }
-                    .buttonStyle(.plain)
-                    .transition(.opacity)
+                    ProjectRow(project: p)
                 }
             }
         }
@@ -266,34 +302,34 @@ struct SpaceMenu: View {
         Divider()
         Button("Rename Space") { model.renaming = .space(space.id) }
         Button("Edit Space…") { model.namingRequest = .init(kind: .editSpace(space)) }
-        Button("Shuffle Color") { var s = space; s.color = Palette.random(); model.save(s) }
+        Button("New Color") { var s = space; s.color = Palette.random(); model.save(s) }
         Divider()
         Button("Delete Space…", role: .destructive) { model.confirmDelete = .space(space) }
     }
 }
 
+/// A project: its color key, name and count. Click to unfold its prompts. Hover offers a new
+/// prompt here; double-click renames; drop prompts on it to move them.
 struct ProjectRow: View {
     @Environment(AppModel.self) private var model
     let project: Project
-    let outline: Bool
     @State private var targeted = false
+    @State private var hovering = false
 
     var body: some View {
         let count = model.counts["p\(project.id)"] ?? 0
-        let unfolded = outline && (model.openProjects.contains(project.id) || model.filtering)
-        let prompts = outline ? model.items.filter { $0.projectID == project.id } : []
-        if outline && model.filtering && prompts.isEmpty {
+        let unfolded = model.openProjects.contains(project.id) || model.filtering
+        let prompts = model.items.filter { $0.projectID == project.id }
+        if model.filtering && prompts.isEmpty {
             EmptyView()
         } else {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 9) {
-                    if outline {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(Folio.slate)
-                            .rotationEffect(.degrees(unfolded ? 90 : 0))
-                            .frame(width: 8)
-                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(Folio.slate)
+                        .rotationEffect(.degrees(unfolded ? 90 : 0))
+                        .frame(width: 8)
                     ColorKey(hex: project.color, size: 8)
                         .frame(width: 12)
                     if model.renaming == .project(project.id) {
@@ -304,28 +340,38 @@ struct ProjectRow: View {
                         Text(project.name).font(.system(size: 13)).foregroundStyle(Folio.ink).lineLimit(1)
                     }
                     Spacer(minLength: 6)
-                    let n = outline ? (model.filtering ? prompts.count : count) : count
-                    if n > 0 { Text(n.formatted()).font(.system(size: 11).monospacedDigit()).foregroundStyle(Folio.slate) }
+                    if hovering && model.renaming != .project(project.id) {
+                        Button { model.scopeForNew(project.id); model.newPrompt() } label: {
+                            Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
+                        }
+                        .buttonStyle(IconButtonStyle(size: 20))
+                        .help("New prompt in \(project.name)")
+                        .accessibilityLabel("New prompt in \(project.name)")
+                    } else {
+                        let n = model.filtering ? prompts.count : count
+                        if n > 0 { Text(n.formatted()).font(.system(size: 11).monospacedDigit()).foregroundStyle(Folio.slate) }
+                    }
                 }
-                .modifier(SidebarRowChrome(selected: !outline && model.scope == .project(project.id), indent: 14))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .modifier(SidebarRowChrome(selected: false, indent: 14))
+                .overlay(RoundedRectangle(cornerRadius: Folio.rowRadius, style: .continuous)
                     .strokeBorder(targeted ? Folio.rubric : .clear, lineWidth: 1.5))
-                .onTapGesture {
-                    if outline { model.toggleOpen(project: project.id) } else { model.scope = .project(project.id) }
-                }
+                .onHover { hovering = $0 }
                 .onTapGesture(count: 2) { model.renaming = .project(project.id) }
+                .onTapGesture { model.toggleOpen(project: project.id) }
                 .dropDestination(for: String.self) { items, _ in
                     for s in items { if let id = ID(s) { model.move(id, to: project.id) } }
                     return true
                 } isTargeted: { targeted = $0 }
                 .contextMenu { ProjectMenu(project: project) }
+                .help("Double-click to rename. Right-click for more.")
+                .accessibilityAddTraits(.isButton)
 
                 if unfolded {
-                    ForEach(prompts) { OutlinePromptRow(item: $0, indent: 44) }
+                    ForEach(prompts) { OutlinePromptRow(item: $0) }
                     if prompts.isEmpty {
                         Text("No prompts yet")
                             .font(.system(size: 11.5)).foregroundStyle(Folio.ash)
-                            .padding(.leading, 54).frame(height: 24)
+                            .padding(.leading, OutlinePromptRow.titleInset).frame(height: 24)
                     }
                 }
             }
@@ -341,7 +387,7 @@ struct ProjectMenu: View {
         Divider()
         Button("Rename Project") { model.renaming = .project(project.id) }
         Button("Edit Project…") { model.namingRequest = .init(kind: .editProject(project)) }
-        Button("Shuffle Color") { var p = project; p.color = Palette.random(); model.save(p) }
+        Button("New Color") { var p = project; p.color = Palette.random(); model.save(p) }
         Menu("Move to Space") {
             ForEach(model.spaces) { s in
                 Button { var p = project; p.spaceID = s.id; model.save(p) } label: {
@@ -386,7 +432,7 @@ struct RenameField: View {
     }
 }
 
-// MARK: Outline layout
+// MARK: Filters
 
 /// All · Pinned · Templates · Recent, as one quiet segmented row.
 struct FilterChips: View {
@@ -407,7 +453,7 @@ struct FilterChips: View {
                 .font(.system(size: 11.5, weight: on ? .semibold : .regular))
                 .foregroundStyle(on ? Folio.ink : Folio.slate)
                 .padding(.horizontal, 9)
-                .frame(height: 24)
+                .frame(height: 26)
                 .background(ControlShape().fill(on ? Folio.ink.opacity(0.1) : .clear))
                 .contentShape(ControlShape())
         }
@@ -415,24 +461,34 @@ struct FilterChips: View {
     }
 }
 
+/// A prompt in the outline. Its title lines up with its project's name; the right edge shows
+/// how often it has been played, which is what a prompt runner cares about.
 struct OutlinePromptRow: View {
     @Environment(AppModel.self) private var model
     let item: PromptSummary
-    var indent: CGFloat = 44
+    /// Leading inset of the title, measured from the row's edge: level with project names.
+    static let titleInset: CGFloat = 62
+    var indent: CGFloat = OutlinePromptRow.titleInset
     @State private var hovering = false
 
     var body: some View {
         let selected = item.id == model.selectedID
-        let shape = RoundedRectangle(cornerRadius: Variant.glass ? 9 : 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Folio.rowRadius, style: .continuous)
         HStack(spacing: 6) {
             Text(item.title)
-                .font(.text(13.5, weight: selected ? .medium : .regular))
+                .font(.system(size: 13, weight: selected ? .medium : .regular))
                 .foregroundStyle(selected ? Folio.ink : Folio.ink.opacity(0.86))
                 .lineLimit(1)
-            if item.pinned { Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(Folio.ash) }
+            if item.pinned {
+                Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(Folio.slate)
+                    .help("Pinned")
+            }
             Spacer(minLength: 6)
-            if item.isTemplate {
-                Image(systemName: "curlybraces").font(.system(size: 9, weight: .semibold)).foregroundStyle(Folio.ash)
+            if item.useCount > 0 {
+                Text("\(item.useCount)×")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(Folio.slate)
+                    .help("Played \(item.useCount) time\(item.useCount == 1 ? "" : "s")")
             }
         }
         .padding(.leading, indent)
@@ -441,178 +497,17 @@ struct OutlinePromptRow: View {
         .background(shape.fill(selected ? Folio.rubric.opacity(0.16) : hovering ? Folio.wash : .clear))
         .overlay(alignment: .leading) {
             if selected {
-                Capsule().fill(Folio.rubric).frame(width: 3, height: 14).padding(.leading, indent - 10)
+                Capsule().fill(Folio.rubric).frame(width: 3, height: 14).padding(.leading, indent - 12)
             }
         }
         .contentShape(shape)
+        .id(item.id)
         .onHover { hovering = $0 }
-        .onTapGesture { model.selectedID = item.id }
+        .onTapGesture { model.selectedID = item.id; model.requestFocus(.list) }
         .draggable(String(item.id))
         .contextMenu { PromptRowMenu(item: item) }
-    }
-}
-
-// MARK: Prompt list (columns layout)
-
-struct PromptList: View {
-    @Environment(AppModel.self) private var model
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        @Bindable var model = model
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.scopeTitle)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Folio.ink)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Folio.slate)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Menu {
-                    Picker("Sort", selection: $model.sort) {
-                        ForEach(PromptSort.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down").font(.system(size: 12, weight: .medium))
-                }
-                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(IconButtonStyle()).fixedSize()
-                .help("Sort")
-            }
-            .padding(.leading, model.showSidebar ? 18 : 84)
-            .padding(.trailing, 10)
-            .frame(height: 52)
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(model.items) { item in
-                            IndexRow(item: item,
-                                     project: model.project(item.projectID),
-                                     selected: item.id == model.selectedID,
-                                     active: focused)
-                                .id(item.id)
-                                .onTapGesture { model.selectedID = item.id; focused = true }
-                                .draggable(String(item.id))
-                                .contextMenu { PromptRowMenu(item: item) }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .scrollIndicators(.never)
-                .focusable()
-                .focused($focused)
-                .focusEffectDisabled()
-                .onMoveCommand { dir in
-                    guard !model.items.isEmpty else { return }
-                    let i = model.items.firstIndex { $0.id == model.selectedID } ?? -1
-                    switch dir {
-                    case .down: model.selectedID = model.items[min(i + 1, model.items.count - 1)].id
-                    case .up: model.selectedID = model.items[max(i - 1, 0)].id
-                    default: break
-                    }
-                }
-                .onKeyPress(.return) {
-                    if model.current != nil { model.copyCurrent(); return .handled }
-                    return .ignored
-                }
-                .onChange(of: model.selectedID) { _, id in
-                    if let id { withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id) } }
-                }
-            }
-            .overlay { if model.items.isEmpty { EmptyList() } }
-        }
-    }
-
-    private var subtitle: String {
-        let n = model.items.count
-        let count = "\(n.formatted()) prompt\(n == 1 ? "" : "s")"
-        if case .project(let id) = model.scope, let p = model.project(id), let s = model.space(p.spaceID) {
-            return "\(s.name) · \(count)"
-        }
-        return count
-    }
-}
-
-struct IndexRow: View {
-    let item: PromptSummary
-    let project: Project?
-    let selected: Bool
-    let active: Bool
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            ColorKey(hex: item.color, size: 7)
-                .frame(width: 20, alignment: .leading)
-                .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 1 }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.title)
-                        .font(.text(14.5, weight: selected ? .medium : .regular))
-                        .foregroundStyle(Folio.ink)
-                        .lineLimit(1)
-                    if item.pinned {
-                        Image(systemName: "pin.fill").font(.system(size: 8.5)).foregroundStyle(Folio.slate).help("Pinned")
-                    }
-                    Spacer(minLength: 10)
-                    Text(Template.estimateTokens(length: item.length).formatted())
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(Folio.slate)
-                        .help("Approximate tokens")
-                }
-                HStack(spacing: 0) {
-                    Caps(apparatus, size: 10).lineLimit(1)
-                    Spacer(minLength: 10)
-                    Caps(item.updatedAt.relative, size: 10)
-                }
-            }
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 16)
-        .padding(.vertical, 10)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: Variant.glass ? 12 : 9, style: .continuous)
-            Group {
-                if selected { shape.fill(Folio.ink.opacity(active ? 0.1 : 0.075)) }
-                else if hovering { shape.fill(Folio.wash) }
-            }
-            .padding(.horizontal, 8)
-        }
-        .overlay(alignment: .leading) {
-            if selected { Capsule().fill(Folio.rubric).frame(width: 3, height: 18).padding(.leading, 3) }
-        }
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-    }
-
-    private var apparatus: String {
-        var parts: [String] = []
-        if let project { parts.append(project.name) }
-        if item.isTemplate { parts.append("template") }
-        if item.useCount > 0 { parts.append("played \(item.useCount)×") }
-        return parts.joined(separator: " · ")
-    }
-}
-
-struct EmptyList: View {
-    @Environment(AppModel.self) private var model
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(model.query.isEmpty ? "Nothing here yet." : "Nothing matches “\(model.query)”.")
-                .font(.text(16))
-                .foregroundStyle(Folio.ink)
-            Text(model.query.isEmpty ? "Press ⌘N to write a prompt here." : "Search covers titles, text and tags.")
-                .font(.system(size: 12))
-                .foregroundStyle(Folio.slate)
-        }
-        .frame(maxWidth: 240, alignment: .leading)
-        .padding(24)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
 

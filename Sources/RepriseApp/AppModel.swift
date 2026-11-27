@@ -49,6 +49,70 @@ final class AppModel {
     }
     /// Bumped by ⌘K to focus the search field.
     var focusSearchToken = 0
+
+    /// Keyboard flow: search → outline → blanks → Copy. Views watch the token and move focus.
+    enum FocusTarget: Equatable { case list, blank(String), page }
+    var focusRequest: (target: FocusTarget, token: Int) = (.list, 0)
+    func requestFocus(_ t: FocusTarget) { focusRequest = (t, focusRequest.token + 1) }
+
+    /// What the Copy button says right now. It answers in place, where you are looking.
+    enum CopyState: Equatable { case ready, copied, missing([String]), hint(String) }
+    var copyState: CopyState = .ready
+    @ObservationIgnored private var copyStateWork: DispatchWorkItem?
+    @ObservationIgnored private var missingWarnedAt: Date?
+
+    /// Blanks with no value, no default and no choices: copying now would leave a hole.
+    var emptyBlanks: [String] {
+        blanks.filter { !$0.isChoice && $0.defaultValue.isEmpty
+            && (fillValues[$0.name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(\.name)
+    }
+
+    private func flash(_ state: CopyState, for seconds: Double) {
+        copyStateWork?.cancel()
+        withAnimation(.easeOut(duration: 0.15)) { copyState = state }
+        let w = DispatchWorkItem { [weak self] in
+            withAnimation(.easeOut(duration: 0.2)) { self?.copyState = .ready }
+        }
+        copyStateWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: w)
+    }
+
+    /// Prompts in the order the outline shows them; ↑↓ walk this list.
+    var visiblePromptIDs: [ID] {
+        if scope == .trash { return items.map(\.id) }
+        var out: [ID] = []
+        for sp in spaces where !foldedSpaces.contains(sp.id) {
+            for pr in projects where pr.spaceID == sp.id && (openProjects.contains(pr.id) || filtering) {
+                out += items.filter { $0.projectID == pr.id }.map(\.id)
+            }
+        }
+        return out
+    }
+
+    /// ⌘J: to the first empty blank (or the first blank), showing the inspector if needed.
+    func focusFirstBlank() {
+        guard current != nil, let first = emptyBlanks.first ?? blanks.first(where: { !$0.isChoice })?.name else { return }
+        if !showMargin { showMargin = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.requestFocus(.blank(first)) }
+    }
+
+    /// Return in a blank: on to the next text blank, empty ones first.
+    func focusNextBlank(after name: String) {
+        let names = blanks.filter { !$0.isChoice }.map(\.name)
+        guard let i = names.firstIndex(of: name) else { return }
+        if let next = emptyBlanks.first(where: { $0 != name }) { requestFocus(.blank(next)) }
+        else if i + 1 < names.count { requestFocus(.blank(names[i + 1])) }
+    }
+
+    /// Return in the outline: go to the first empty blank, or copy when there is nothing to fill.
+    func fillOrCopy() {
+        guard current != nil else { return }
+        if emptyBlanks.first ?? blanks.first(where: { !$0.isChoice })?.name != nil {
+            focusFirstBlank()
+        } else {
+            copyCurrent()
+        }
+    }
     /// Bumped to open the Settings window (demo recording).
     var openSettingsToken = 0
 
@@ -87,10 +151,33 @@ final class AppModel {
     var filtering: Bool { !query.isEmpty || (scope != .all && scope != .trash) }
 
     /// Copy the open prompt with the values typed into its blanks.
+    /// Empty blanks stop the first ⌘↩ and get focus; a second ⌘↩ within 3 s copies anyway.
     func copyCurrent() {
         guard let p = current else { return }
+        let missing = emptyBlanks
+        if !missing.isEmpty, (missingWarnedAt.map { -$0.timeIntervalSinceNow > 3 } ?? true) {
+            missingWarnedAt = Date()
+            requestFocus(.blank(missing[0]))
+            flash(.missing(missing), for: 3)
+            return
+        }
+        missingWarnedAt = nil
         flushSave()
-        copy((try? store.prompt(p.id)) ?? p, values: fillValues)
+        copy((try? store.prompt(p.id)) ?? p, values: fillValues, quiet: true)
+        if let fresh = try? store.prompt(p.id) { current?.useCount = fresh.useCount; current?.lastUsedAt = fresh.lastUsedAt }
+        reloadList()
+        // Once, after a few copies from the window: the faster way in.
+        let n = Prefs.d.integer(forKey: "windowCopies") + 1
+        Prefs.d.set(n, forKey: "windowCopies")
+        if n == 3, !Prefs.d.bool(forKey: "quickPanelTaught") {
+            Prefs.d.set(true, forKey: "quickPanelTaught")
+            flash(.copied, for: 1.2)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.25) { [weak self] in
+                self?.flash(.hint("Next time, ⌥⌘P copies from any app without opening Reprise."), for: 6)
+            }
+        } else {
+            flash(.copied, for: 1.4)
+        }
     }
 
     @ObservationIgnored private var pendingBody: (ID, String)?
@@ -156,6 +243,7 @@ final class AppModel {
             current = nil; attachments = []; return
         }
         current = p
+        copyStateWork?.cancel(); copyState = .ready; missingWarnedAt = nil
         attachments = (try? store.attachments(id)) ?? []
         fillValues = Prefs.lastValues(for: id)
         refreshApparatus()
@@ -351,17 +439,17 @@ final class AppModel {
     func use(_ id: ID) {
         flushSave()
         guard let p = try? store.prompt(id) else { return }
-        if id == current?.id { copy(p, values: fillValues); return }
+        if id == current?.id { copyCurrent(); return }
         if !store.variables(p).isEmpty { fillTarget = p; return }
         copy(p, values: [:])
     }
 
-    func copy(_ p: Prompt, values: [String: String]) {
+    func copy(_ p: Prompt, values: [String: String], quiet: Bool = false) {
         let text = store.payload(p, values: values, includeAttachments: Prefs.includeAttachmentPaths, clipboard: Paster.clipboardString)
         Paster.copy(text, images: Prefs.includeAttachmentPaths ? [] : imageURLs(p.id))
         try? store.markUsed(p.id)
         Prefs.rememberValues(values, for: p.id)
-        show("Copied “\(p.title)”, \(Template.estimateTokens(text).formatted()) tokens")
+        if !quiet { show("Copied “\(p.title)”, \(Template.estimateTokens(text).formatted()) tokens") }
     }
 
     func copyRaw(_ id: ID) {
@@ -412,7 +500,7 @@ final class AppModel {
         reloadStructure()
         foldedSpaces.remove(s.id)
         if let p {
-            if Variant.library == .columns { scope = .project(p.id) } else { openProjects.insert(p.id) }
+            openProjects.insert(p.id)
             renaming = .project(p.id)
         }
     }
@@ -421,7 +509,7 @@ final class AppModel {
         guard let p = try? store.createProject(spaceID: spaceID, name: name, color: color) else { return }
         reloadStructure()
         foldedSpaces.remove(spaceID)
-        if Variant.library == .columns { scope = .project(p.id) } else { openProjects.insert(p.id) }
+        openProjects.insert(p.id)
     }
 
     func save(_ s: Space) { try? store.updateSpace(s); reloadStructure() }

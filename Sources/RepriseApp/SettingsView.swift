@@ -17,48 +17,34 @@ struct SettingsView: View {
 struct AppearanceSettings: View {
     @LookSetting private var look
     @AppStorage("finish") private var finishRaw = ""
-    @AppStorage("accent") private var accentRaw = ""
-    @AppStorage("libraryLayout") private var libraryRaw = ""
     @AppStorage("editorFontChoice") private var fontChoice = ""
     @AppStorage("editorSizeChoice") private var sizeChoice: Double = 0
 
     var body: some View {
-        let _ = finishRaw + accentRaw + libraryRaw
+        let _ = finishRaw
         Form {
-            Section("Theme") {
-                Picker("Theme", selection: $look) {
-                    ForEach(Look.allCases) { Text($0.name).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Text("Dark is the default. ⇧⌘L switches themes.").font(.system(size: 11)).foregroundStyle(Folio.slate)
-            }
-            Section("Finish") {
+            Section {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(Finish.allCases) { f in
-                        ChoiceCard(title: f.rawValue, blurb: f.blurb, selected: Variant.finish == f) {
-                            Schematic(glass: f == .glass, outline: Variant.library == .outline)
+                        ChoiceCard(title: f.rawValue + (f == .glass ? " (default)" : ""), blurb: f.blurb, selected: Variant.finish == f) {
+                            Schematic(glass: f == .glass)
                         } action: { Variant.set(finish: f) }
                     }
                 }
-            }
-            Section("Accent") {
-                HStack(spacing: 18) {
-                    ForEach(Accent.allCases) { a in
-                        AccentSwatch(accent: a, selected: Variant.accent == a) { Variant.set(accent: a) }
-                    }
-                    Spacer()
+            } header: { Text("Finish") } footer: {
+                if Variant.finish == .glass && Variant.reduceTransparency {
+                    Text("Reduce Transparency is on in System Settings, so Glass is drawn as Solid until you turn it off.")
+                        .font(.system(size: 11)).foregroundStyle(Folio.slate)
                 }
             }
-            Section("Library") {
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(LibraryLayout.allCases) { l in
-                        ChoiceCard(title: l.name,
-                                   blurb: l == .columns ? "Spaces and projects, then a list of prompts." : "One outline of spaces, projects and prompts. More room for the page.",
-                                   selected: Variant.library == l) {
-                            Schematic(glass: Variant.glass, outline: l == .outline)
-                        } action: { Variant.set(library: l) }
-                    }
+            Section {
+                Picker("Appearance", selection: $look) {
+                    ForEach(Look.allCases) { Text($0.name).tag($0) }
                 }
+                .pickerStyle(.segmented)
+            } header: { Text("Appearance") } footer: {
+                Text("Dark is the default, in either finish. ⇧⌘L cycles Dark, Light and Match System.")
+                    .font(.system(size: 11)).foregroundStyle(Folio.slate)
             }
             Section("Editor text") {
                 Picker("Typeface", selection: $fontChoice) {
@@ -100,38 +86,17 @@ struct ChoiceCard<Preview: View>: View {
     }
 }
 
-struct AccentSwatch: View {
-    let accent: Accent
-    let selected: Bool
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(Color(hex: accent.fill.dark))
-                    .overlay(Circle().strokeBorder(.white.opacity(0.25), lineWidth: 1))
-                    .frame(width: 22, height: 22)
-                    .padding(3)
-                    .overlay(Circle().strokeBorder(selected ? Color(hex: accent.text.dark) : .clear, lineWidth: 2))
-                Text(accent.rawValue).font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 /// A miniature of the window: sidebar, list (or outline), page, inspector.
 struct Schematic: View {
     let glass: Bool
-    let outline: Bool
+    private let outline = true
     var body: some View {
         let ink = Color(hex: "#ECE9E1")
-        let accent = Color(hex: Variant.accent.fill.dark)
+        let accent = Color(hex: Wine.fill.dark)
         let gap: CGFloat = glass ? 3 : 0
         ZStack {
             if glass {
-                LinearGradient(colors: [Color(hex: "#3B3F46"), Color(hex: "#1D2025"), Color(hex: "#4A3A33")],
+                LinearGradient(colors: [Color(hex: "#3B3F46"), Color(hex: "#1D2025"), Color(hex: "#2E3238")],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             } else {
                 Color(hex: "#0F0E0D")
@@ -147,17 +112,7 @@ struct Schematic: View {
                     }
                 }
                 .frame(width: outline ? 44 : 34)
-                if !outline {
-                    pane(.white.opacity(glass ? 0.08 : 0), solid: "#131211") {
-                        VStack(alignment: .leading, spacing: 5) {
-                            ForEach(0..<4, id: \.self) { i in
-                                RoundedRectangle(cornerRadius: 1).fill(ink.opacity(i == 1 ? 0.5 : 0.2)).frame(height: 3)
-                            }
-                        }
-                    }
-                    .frame(width: 40)
-                }
-                pane(.white.opacity(glass ? 0.12 : 0), solid: "#161514") {
+                pane(glass ? Color(hex: "#161514").opacity(0.9) : .clear, solid: "#161514") {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack { Spacer(); Capsule().fill(accent).frame(width: 16, height: 5) }
                         Text("Aa").font(.system(size: 10, design: .serif)).foregroundStyle(ink)

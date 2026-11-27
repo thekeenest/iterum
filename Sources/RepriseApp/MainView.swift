@@ -1,46 +1,38 @@
 import SwiftUI
+import AppKit
 import RepriseCore
 
-/// The one structure: library on the left, the page in the middle with the most room,
-/// a quiet inspector on the right. Solid draws it as flat regions with hairlines;
-/// Glass floats each region as its own pane over the blurred desktop.
+/// The one structure: the outline on the left, the page in the middle with the most room,
+/// a quiet inspector on the right. Solid draws it as flat regions with hairlines; Glass floats
+/// the side panes over the blurred desktop and keeps the page a calm, near-opaque sheet.
 struct MainView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let glass = Variant.glass
-        let outline = Variant.library == .outline
         HStack(spacing: glass ? 8 : 0) {
             if model.showSidebar {
-                LibrarySidebar(outline: outline)
-                    .frame(width: outline ? 286 : 228)
+                LibrarySidebar()
+                    .frame(width: 286)
                     .background(PaneBackground(tone: .deep))
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 divider
             }
-            if !outline {
-                PromptList()
-                    .frame(width: 292)
-                    .background(PaneBackground(tone: .mid))
-                divider
-            }
-            EditorPane(leadingInset: model.showSidebar || !outline ? 0 : 70)
+            EditorPane(leadingInset: model.showSidebar ? 0 : (glass ? 64 : 72))
                 .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
                 .background(PaneBackground(tone: .page))
             if model.showMargin, let p = model.current {
                 divider
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: glass ? 6 : 34)
-                    InspectorView(prompt: p)
-                }
-                .frame(width: 286)
-                .background(PaneBackground(tone: .deep))
-                .transition(.move(edge: .trailing).combined(with: .opacity))
+                InspectorView(prompt: p)
+                    .frame(width: 286)
+                    .background(PaneBackground(tone: .deep))
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .padding(glass ? 8 : 0)
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowGround().ignoresSafeArea())
+        .background(WindowChrome())
         .animation(.easeOut(duration: 0.2), value: model.showSidebar)
         .animation(.easeOut(duration: 0.2), value: model.showMargin)
         .onChange(of: model.selectedID) { _, _ in revealCurrent() }
@@ -49,7 +41,7 @@ struct MainView: View {
 
     /// The outline always shows where the open prompt lives.
     private func revealCurrent() {
-        guard Variant.library == .outline, let p = model.current else { return }
+        guard let p = model.current else { return }
         model.openProjects.insert(p.projectID)
         if let sid = model.project(p.projectID)?.spaceID { model.foldedSpaces.remove(sid) }
     }
@@ -70,29 +62,62 @@ struct EditorPane: View {
                     Button { withAnimation(.easeOut(duration: 0.2)) { model.showSidebar = true } } label: {
                         Image(systemName: "sidebar.left")
                     }
-                    .buttonStyle(IconButtonStyle())
+                    .buttonStyle(IconButtonStyle(size: 26))
                     .help("Show the sidebar (⌃⌘S)")
+                    .accessibilityLabel("Show the sidebar")
                 }
                 Spacer()
                 if let p = model.current {
                     if !model.showMargin { CopyButton().padding(.trailing, 4) }
                     ActionsButton(prompt: p)
-                    Button { model.showMargin.toggle() } label: { Image(systemName: "sidebar.right") }
-                        .buttonStyle(IconButtonStyle())
-                        .help(model.showMargin ? "Hide the inspector (⌥⌘0)" : "Show the inspector: blanks, files, agents (⌥⌘0)")
                 }
-                NewPromptButton().padding(.leading, 6)
+                NewPromptButton().padding(.leading, 4)
+                if !model.showMargin && model.current != nil {
+                    Button { model.showMargin = true } label: { Image(systemName: "sidebar.right") }
+                        .buttonStyle(IconButtonStyle(size: 26))
+                        .help("Show the inspector: blanks, files, agents (⌥⌘0)")
+                        .accessibilityLabel("Show the inspector")
+                }
             }
-            .padding(.leading, 14 + leadingInset)
-            .padding(.trailing, 14)
-            .frame(height: 52)
+            .padding(.leading, 12 + leadingInset)
+            .padding(.trailing, 12)
+            .frame(height: Folio.bandHeight)
 
             if let p = model.current {
-                PageEditor(prompt: p, inset: 48, topPadding: 10)
+                PageEditor(prompt: p, inset: 48, topPadding: Variant.glass ? 26 : 10)
             } else {
                 StartHere()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+    }
+}
+
+/// Window chrome. An empty unified toolbar gives the title bar a 52 pt band, so the window
+/// buttons sit centered in it: level with every pane's top controls in Solid, and well inside
+/// the sidebar pane's rounded corner in Glass instead of on top of it.
+struct WindowChrome: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ChromeView() }
+    func updateNSView(_ v: NSView, context: Context) { (v as? ChromeView)?.apply() }
+
+    final class ChromeView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+
+        func apply() {
+            guard let w = window else { return }
+            if w.toolbar == nil {
+                let t = NSToolbar(identifier: "reprise.main")
+                t.allowsUserCustomization = false
+                t.displayMode = .iconOnly
+                w.toolbar = t
+            }
+            w.toolbarStyle = .unified
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.titlebarSeparatorStyle = .none
         }
     }
 }

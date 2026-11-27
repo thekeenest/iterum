@@ -69,16 +69,17 @@ struct EmptyPage: View {
 
 // MARK: Header
 
+/// Title, then one working line: where the prompt lives (a menu) on the left, and its size and
+/// save state on the right. No ornament.
 struct PageHeader: View {
     @Environment(AppModel.self) private var model
     let prompt: Prompt
     let measure: CGFloat
     @State private var title = ""
-    @State private var showColors = false
     @FocusState private var titleFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             TextField("Name this prompt", text: $title, axis: .horizontal)
                 .textFieldStyle(.plain)
                 .font(.title)
@@ -88,21 +89,15 @@ struct PageHeader: View {
                 .onSubmit { commitTitle() }
                 .onChange(of: titleFocused) { _, f in if !f { commitTitle() } }
 
-            DetentRule()
-                .frame(maxWidth: measure)
-                .padding(.top, 2)
-
-            // The apparatus line: identity and place first, then the measurements.
-            // On a narrow page the measurements drop to a second line instead of wrapping.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    place
-                    Text("·").font(.apparatus(10.5)).foregroundStyle(Folio.slate)
-                    StatsLine(prompt: prompt)
+                HStack(spacing: 12) {
+                    ProjectLine(prompt: prompt)
+                    Spacer(minLength: 12)
+                    StatsLine()
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    place
-                    StatsLine(prompt: prompt)
+                VStack(alignment: .leading, spacing: 6) {
+                    ProjectLine(prompt: prompt)
+                    StatsLine()
                 }
             }
             .frame(maxWidth: measure, alignment: .leading)
@@ -111,23 +106,6 @@ struct PageHeader: View {
         .onChange(of: prompt.id) { title = prompt.title }
         .onChange(of: prompt.title) { _, t in if !titleFocused { title = t } }
         .onChange(of: model.focusTitle) { _, f in if f { titleFocused = true; model.focusTitle = false } }
-    }
-
-    private var place: some View {
-        HStack(spacing: 8) {
-            Button { showColors.toggle() } label: {
-                ColorKey(hex: prompt.color, size: 8)
-                    .padding(4)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("This prompt's color. Click for the shade pool (⇧⌘K shuffles).")
-            .popover(isPresented: $showColors, arrowEdge: .bottom) {
-                ShadePicker(hex: prompt.color) { hex in model.update { $0.color = hex } }
-            }
-            .padding(.leading, -4)
-            ProjectLine(prompt: prompt)
-        }
     }
 
     private func commitTitle() {
@@ -139,8 +117,8 @@ struct PageHeader: View {
     }
 }
 
-/// "ENGINEERING / DAILY AGENT WORK ⌄": where the prompt lives. A menu of every space and
-/// project, plus New Project and New Space, so the set is never fixed.
+/// "● Engineering / Daily Agent Work ⌄": where the prompt lives, in its project's color. A menu
+/// of every space and project, plus New Project and New Space, so the set is never fixed.
 struct ProjectLine: View {
     @Environment(AppModel.self) private var model
     let prompt: Prompt
@@ -152,17 +130,21 @@ struct ProjectLine: View {
         Menu {
             ProjectChoices(current: prompt.projectID) { model.move(prompt.id, to: $0) }
         } label: {
-            HStack(spacing: 4) {
-                Caps([space?.name, project?.name].compactMap { $0 }.joined(separator: " / "), color: Folio.ink, size: 10.5)
+            HStack(spacing: 7) {
+                if let project { ColorKey(hex: project.color, size: 8) }
+                Text([space?.name, project?.name].compactMap { $0 }.joined(separator: " / "))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(hovering ? Folio.ink : Folio.slate)
+                    .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 7.5, weight: .bold))
+                    .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(Folio.slate)
-                    .opacity(hovering ? 1 : 0.55)
+                    .opacity(hovering ? 1 : 0.6)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(Folio.ink.opacity(hovering ? 0.08 : 0)))
-            .padding(.horizontal, -6)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Folio.ink.opacity(hovering ? 0.07 : 0)))
+            .padding(.horizontal, -7)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -174,27 +156,23 @@ struct ProjectLine: View {
     }
 }
 
+/// "84 tokens · saved". "editing" is wine while a save is pending.
 struct StatsLine: View {
     @Environment(AppModel.self) private var model
-    let prompt: Prompt
 
     var body: some View {
         let s = model.liveStats
         HStack(spacing: 0) {
-            Caps(parts(s).joined(separator: " · "), size: 10.5)
-            Text(" · ").font(.apparatus(10.5)).foregroundStyle(Folio.slate)
-            Caps(s.saved ? "saved" : "editing", color: s.saved ? Folio.slate : Folio.rubric, size: 10.5)
+            Text("\(s.tokens.formatted()) tokens")
+                .foregroundStyle(Folio.slate)
+                .help("Approximate tokens in this page's text, before blanks are filled and includes expanded")
+            Text("  ·  ").foregroundStyle(Folio.ash)
+            Text(s.saved ? "saved" : "editing")
+                .foregroundStyle(s.saved ? Folio.slate : Folio.rubric)
         }
-        .monospacedDigit()
+        .font(.system(size: 11.5).monospacedDigit())
         .fixedSize()
         .contentTransition(.opacity)
-    }
-
-    private func parts(_ s: AppModel.LiveStats) -> [String] {
-        var out = ["\(s.tokens.formatted()) tokens"]
-        if s.variables > 0 { out.append("\(s.variables) blank\(s.variables == 1 ? "" : "s")") }
-        if prompt.useCount > 0 { out.append("played \(prompt.useCount)×") }
-        return out
     }
 }
 
@@ -239,10 +217,10 @@ struct FilesSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if attachments.isEmpty {
-                Text("Paste or drop images and files onto the page. Their paths are added when you copy the prompt.")
+                Text("Drop or paste files onto the page.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Folio.slate)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .help("Their paths are added when you copy the prompt, which is what Claude Code and Codex read.")
             } else {
                 ForEach(attachments) { a in
                     AttachmentRow(attachment: a)
@@ -332,43 +310,41 @@ struct AttachmentRow: View {
     }
 }
 
+/// The switch lives on the Agents fold line; here are the commands it publishes.
 struct PublishSection: View {
     @Environment(AppModel.self) private var model
     let prompt: Prompt
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle(isOn: Binding(get: { prompt.exportCommand }, set: { _ in model.toggleAgentCommand(prompt.id) })) {
-                Text("Publish as a slash command").font(.system(size: 12))
+        VStack(alignment: .leading, spacing: 8) {
+            if !prompt.exportCommand {
+                Text("Switch on to publish this prompt as a slash command:")
+                    .font(.system(size: 11.5)).foregroundStyle(Folio.slate)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .toggleStyle(.checkbox)
-            .help("Writes ~/.claude/commands/\(prompt.slug).md and ~/.codex/prompts/\(prompt.slug).md (⇧⌘T)")
-            ViewThatFits(in: .horizontal) {
-                VStack(alignment: .leading, spacing: 3) {
-                    row("Claude Code", "/\(prompt.slug)", stacked: false)
-                    row("Codex", "/prompts:\(prompt.slug)", stacked: false)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    row("Claude Code", "/\(prompt.slug)", stacked: true)
-                    row("Codex", "/prompts:\(prompt.slug)", stacked: true)
-                }
+            VStack(alignment: .leading, spacing: 5) {
+                row("Claude Code", "/\(prompt.slug)")
+                row("Codex", "/prompts:\(prompt.slug)")
             }
-            .opacity(prompt.exportCommand ? 1 : 0.55)
+            .opacity(prompt.exportCommand ? 1 : 0.6)
+            Text("Agents can also search and save prompts over MCP: Settings → Agents.")
+                .font(.system(size: 11)).foregroundStyle(Folio.ash)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
         }
+        .help("Writes ~/.claude/commands/\(prompt.slug).md and ~/.codex/prompts/\(prompt.slug).md (⇧⌘T)")
     }
 
-    @ViewBuilder
-    private func row(_ agent: String, _ command: String, stacked: Bool) -> some View {
-        let cmd = Text(command)
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(Folio.ink)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .textSelection(.enabled)
-        if stacked {
-            VStack(alignment: .leading, spacing: 1) { Caps(agent, size: 10); cmd }
-        } else {
-            HStack { Caps(agent, size: 10).fixedSize(); Spacer(minLength: 8); cmd.fixedSize() }
+    private func row(_ agent: String, _ command: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(agent).font(.system(size: 11)).foregroundStyle(Folio.slate).fixedSize()
+            Spacer(minLength: 8)
+            Text(command)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Folio.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
         }
     }
 }
@@ -378,10 +354,10 @@ struct RecordSection: View {
     let prompt: Prompt
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             line("Written", prompt.createdAt.formatted(date: .abbreviated, time: .omitted))
             line("Edited", prompt.updatedAt.formatted(date: .abbreviated, time: .shortened))
-            line("Played", prompt.useCount == 0 ? "never" : "\(prompt.useCount)×" + (prompt.lastUsedAt.map { ", last \($0.relative) ago" } ?? ""))
+            if let last = prompt.lastUsedAt { line("Last played", "\(last.relative) ago") }
             Button {
                 model.flushSave(); try? model.store.snapshot(prompt.id); model.historyTarget = prompt
             } label: {
@@ -395,9 +371,9 @@ struct RecordSection: View {
 
     private func line(_ k: String, _ v: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Caps(k, size: 10)
+            Text(k).font(.system(size: 11)).foregroundStyle(Folio.slate)
             Spacer()
-            Text(v).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Folio.ink)
+            Text(v).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(Folio.slate)
         }
     }
 }

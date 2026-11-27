@@ -71,6 +71,7 @@ struct RepriseCommands: Commands {
             Button("Copy Prompt") {
                 if model.current != nil { model.copyCurrent() } else if let id = model.selectedID { model.use(id) }
             }.keyboardShortcut(.return, modifiers: .command)
+            Button("Fill Blanks") { model.focusFirstBlank() }.keyboardShortcut("j")
             Button("Search") {
                 if !model.showSidebar { model.showSidebar = true }
                 model.focusSearchToken += 1
@@ -79,7 +80,6 @@ struct RepriseCommands: Commands {
             Button("Copy Template Source") { if let id = model.selectedID { model.copyRaw(id) } }.keyboardShortcut("c", modifiers: [.command, .shift])
             Button("Pin / Unpin") { if let id = model.selectedID { model.togglePin(id) } }.keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Duplicate") { if let id = model.selectedID { model.duplicate(id) } }.keyboardShortcut("d")
-            Button("Shuffle Color") { model.update { $0.color = Palette.random() } }.keyboardShortcut("k", modifiers: [.command, .shift])
             Button("Toggle Agent Command") { if let id = model.selectedID { model.toggleAgentCommand(id) } }.keyboardShortcut("t", modifiers: [.command, .shift])
             Button("Show or Hide Inspector") { model.showMargin.toggle() }.keyboardShortcut("0", modifiers: [.command, .option])
             Divider()
@@ -89,20 +89,14 @@ struct RepriseCommands: Commands {
         }
         CommandGroup(replacing: .printItem) {}
         CommandGroup(after: .toolbar) {
-            Picker("Theme", selection: $look) {
-                ForEach(Look.allCases) { Text($0.name).tag($0) }
-            }
             Picker("Finish", selection: Binding(get: { Variant.finish }, set: { Variant.set(finish: $0) })) {
                 ForEach(Finish.allCases) { Text($0.rawValue).tag($0) }
             }
-            Picker("Accent", selection: Binding(get: { Variant.accent }, set: { Variant.set(accent: $0) })) {
-                ForEach(Accent.allCases) { Text($0.rawValue).tag($0) }
-            }
-            Picker("Library", selection: Binding(get: { Variant.library }, set: { Variant.set(library: $0) })) {
-                ForEach(LibraryLayout.allCases) { Text($0.name).tag($0) }
+            Picker("Appearance", selection: $look) {
+                ForEach(Look.allCases) { Text($0.name).tag($0) }
             }
             Button("Show or Hide Sidebar") { model.showSidebar.toggle() }.keyboardShortcut("s", modifiers: [.command, .control])
-            Button("Next Theme") {
+            Button("Next Appearance") {
                 let all = Look.allCases
                 look = all[(all.firstIndex(of: look)! + 1) % all.count]
             }.keyboardShortcut("l", modifiers: [.command, .shift])
@@ -138,14 +132,12 @@ struct RepriseCommands: Commands {
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @LookSetting private var look
-    @AppStorage("finish") private var finishRaw = ""
-    @AppStorage("accent") private var accentRaw = ""
-    @AppStorage("libraryLayout") private var libraryRaw = ""
+    /// The drawn finish. Changing it rebuilds the window under a short crossfade.
+    @State private var signature = Variant.signature
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         @Bindable var model = model
-        let signature = finishRaw + accentRaw + libraryRaw
         MainView()
         .overlay(alignment: .bottom) {
             if let t = model.toast {
@@ -178,8 +170,15 @@ struct ContentView: View {
             }
         }
         .id(signature)
+        .transition(.opacity)
+        .animation(.easeInOut(duration: 0.25), value: signature)
         .tint(Folio.rubric)
         .onChange(of: model.openSettingsToken) { openSettings() }
+        .onReceive(NotificationCenter.default.publisher(for: .variantDidChange)) { _ in signature = Variant.signature }
+        // Reduce Transparency draws Glass as Solid, live, without changing the stored choice.
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)) { _ in
+            signature = Variant.signature
+        }
     }
 }
 
