@@ -36,7 +36,7 @@ func readStdin() -> String {
 }
 
 let help = """
-\(bold("iterum")) \(version) — prompts you can play again.
+\(bold("iterum")) \(version) — your best prompts, one keystroke from every agent.
 
 \(bold("USAGE"))
   iterum ls [--project NAME]            list prompts

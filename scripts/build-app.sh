@@ -17,7 +17,7 @@ done
 VERSION="0.6.0"
 CONFIG="release"
 APP="dist/Iterum.app"; BUNDLE_ID="dev.thekeenest.iterum"; NAME="Iterum"
-ICON="Resources/AppIcon.icns"; PNG="docs/assets/icon.png"; VARIANT="Glass Wine"
+ICON="Resources/AppIcon.icns"; PNG="docs/assets/icon.png"
 
 echo "▸ Building ($CONFIG)…"
 swift build -c "$CONFIG" --product IterumApp
@@ -31,9 +31,9 @@ cp "$BIN/IterumApp" "$APP/Contents/MacOS/Iterum"
 cp "$BIN/iterum" "$APP/Contents/Helpers/iterum"
 
 if [ ! -f "$ICON" ]; then
-  echo "▸ Rendering $VARIANT icon"
+  echo "▸ Rendering the icon"
   ICONTMP="$(mktemp -d)"
-  swift scripts/make-icon.swift "$ICONTMP" "$VARIANT" >/dev/null
+  swift scripts/make-icon.swift "$ICONTMP" >/dev/null
   SET="$ICONTMP/AppIcon.iconset"; mkdir -p "$SET"
   for s in 16 32 128 256 512; do
     sips -z $s $s "$ICONTMP/icon-1024.png" --out "$SET/icon_${s}x${s}.png" >/dev/null

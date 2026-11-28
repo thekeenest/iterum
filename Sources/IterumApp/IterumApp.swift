@@ -29,7 +29,7 @@ struct IterumApp: App {
         MenuBarExtra {
             MenuBarContent().environment(model)
         } label: {
-            Image(systemName: "repeat")
+            Image(nsImage: IterumMark.menuBarImage)
         }
         .menuBarExtraStyle(.menu)
     }
@@ -212,20 +212,33 @@ struct ToastView: View {
     }
 }
 
-/// The brand mark: the musical repeat sign. A thin and a thick bar in ink, two dots in rubric.
+/// The brand mark: an italic serif i, its dot in rubric, and the dot again, a step ahead.
+/// Same geometry as the app icon (scripts/make-icon.swift), scaled from its 600-unit pane.
 struct IterumMark: View {
     var size: CGFloat = 32
+    var ink: Color = Folio.ink
+    var dot: Color = Folio.rubric
     var body: some View {
-        HStack(spacing: size * 0.09) {
-            VStack(spacing: size * 0.2) {
-                Circle().fill(Folio.rubric).frame(width: size * 0.15, height: size * 0.15)
-                Circle().fill(Folio.rubric).frame(width: size * 0.15, height: size * 0.15)
-            }
-            Rectangle().fill(Folio.ink).frame(width: size * 0.06, height: size * 0.8)
-            Rectangle().fill(Folio.ink).frame(width: size * 0.17, height: size * 0.8)
+        let u = size / 600
+        ZStack {
+            Text("ı").font(.system(size: 640 * u, weight: .semibold, design: .serif).italic())
+                .foregroundStyle(ink).offset(x: -14 * u, y: 52 * u)
+            Circle().fill(dot.opacity(0.38)).frame(width: 74 * u, height: 74 * u).offset(x: 124 * u, y: -214 * u)
+            Circle().fill(dot).frame(width: 100 * u, height: 100 * u).offset(x: 40 * u, y: -172 * u)
         }
         .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
+
+    /// A monochrome template of the mark for the menu bar.
+    @MainActor static let menuBarImage: NSImage = {
+        let r = ImageRenderer(content: IterumMark(size: 22, ink: .black, dot: .black).frame(width: 18, height: 18))
+        r.scale = 2
+        let img = r.nsImage ?? NSImage(systemSymbolName: "text.cursor", accessibilityDescription: nil)!
+        img.isTemplate = true
+        img.accessibilityDescription = "Iterum"
+        return img
+    }()
 }
 
 struct MenuBarContent: View {

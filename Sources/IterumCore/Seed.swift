@@ -4,7 +4,7 @@ import Foundation
 public enum Seed {
     public static let welcome = """
     # Welcome to Iterum
-    *Iterum* is Latin for **again**. Write a prompt once, then play it again: with new blanks, in any agent.
+    *Iterum* is Latin for **again**. Write a prompt once, then run it again: with new blanks, in any agent.
 
     <task>
     Refactor `{{file}}` for {{goal: readability | performance | testability}}.
