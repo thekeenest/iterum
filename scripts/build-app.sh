@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Reprise.app (ad-hoc signed) into ./dist
+# Builds Iterum.app (ad-hoc signed) into ./dist
 #   scripts/build-app.sh             build
 #   scripts/build-app.sh --install   also copies to /Applications and links the CLI
 # Finish (Glass by default, or Solid) and appearance are switched live in Settings → Appearance.
@@ -14,21 +14,21 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-VERSION="0.5.0"
+VERSION="0.6.0"
 CONFIG="release"
-APP="dist/Reprise.app"; BUNDLE_ID="dev.thekeenest.reprise"; NAME="Reprise"
-ICON="Resources/AppIcon-GlassWine.icns"; PNG="docs/assets/icon-glasswine.png"; VARIANT="Glass Wine"
+APP="dist/Iterum.app"; BUNDLE_ID="dev.thekeenest.iterum"; NAME="Iterum"
+ICON="Resources/AppIcon.icns"; PNG="docs/assets/icon.png"; VARIANT="Glass Wine"
 
 echo "▸ Building ($CONFIG)…"
-swift build -c "$CONFIG" --product RepriseApp
-swift build -c "$CONFIG" --product reprise
+swift build -c "$CONFIG" --product IterumApp
+swift build -c "$CONFIG" --product iterum
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
 echo "▸ Assembling $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
-cp "$BIN/RepriseApp" "$APP/Contents/MacOS/Reprise"
-cp "$BIN/reprise" "$APP/Contents/Helpers/reprise"
+cp "$BIN/IterumApp" "$APP/Contents/MacOS/Iterum"
+cp "$BIN/iterum" "$APP/Contents/Helpers/iterum"
 
 if [ ! -f "$ICON" ]; then
   echo "▸ Rendering $VARIANT icon"
@@ -52,7 +52,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleDisplayName</key><string>$NAME</string>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-  <key>CFBundleExecutable</key><string>Reprise</string>
+  <key>CFBundleExecutable</key><string>Iterum</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
@@ -62,13 +62,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticTermination</key><false/>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
-  <key>NSAppleEventsUsageDescription</key><string>Reprise types your prompt into the Terminal or iTerm2 tab where the agent you picked is running.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Iterum types your prompt into the Terminal or iTerm2 tab where the agent you picked is running.</string>
 </dict>
 </plist>
 PLIST
 
 echo "▸ Signing (ad-hoc)"
-codesign --force --sign - "$APP/Contents/Helpers/reprise"
+codesign --force --sign - "$APP/Contents/Helpers/iterum"
 codesign --force --sign - "$APP"
 
 if [[ "$INSTALL" == 1 ]]; then
@@ -76,8 +76,8 @@ if [[ "$INSTALL" == 1 ]]; then
   rm -rf "/Applications/$(basename "$APP")"
   cp -R "$APP" /Applications/
   mkdir -p "$HOME/.local/bin"
-  ln -sf "/Applications/$(basename "$APP")/Contents/Helpers/reprise" "$HOME/.local/bin/reprise"
-  echo "  CLI linked → ~/.local/bin/reprise"
+  ln -sf "/Applications/$(basename "$APP")/Contents/Helpers/iterum" "$HOME/.local/bin/iterum"
+  echo "  CLI linked → ~/.local/bin/iterum"
 fi
 
 echo "✓ $APP"

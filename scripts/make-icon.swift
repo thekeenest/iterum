@@ -1,4 +1,4 @@
-// Renders the Reprise app icon (and README hero mark) with SwiftUI.
+// Renders the Iterum app icon (and README hero mark) with SwiftUI.
 // Usage: swift scripts/make-icon.swift <out-dir>
 import SwiftUI
 import AppKit

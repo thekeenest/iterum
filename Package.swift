@@ -2,34 +2,34 @@
 import PackageDescription
 
 let package = Package(
-    name: "Reprise",
+    name: "Iterum",
     platforms: [.macOS("26.0")],
     products: [
-        .executable(name: "RepriseApp", targets: ["RepriseApp"]),
-        .executable(name: "reprise", targets: ["reprise"]),
-        .library(name: "RepriseCore", targets: ["RepriseCore"]),
+        .executable(name: "IterumApp", targets: ["IterumApp"]),
+        .executable(name: "iterum", targets: ["iterum"]),
+        .library(name: "IterumCore", targets: ["IterumCore"]),
     ],
     targets: [
         .target(
-            name: "RepriseCore",
+            name: "IterumCore",
             linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .executableTarget(
-            name: "RepriseApp",
-            dependencies: ["RepriseCore"],
+            name: "IterumApp",
+            dependencies: ["IterumCore"],
             linkerSettings: [.linkedFramework("Carbon")]
         ),
         .executableTarget(
-            name: "reprise",
-            dependencies: ["RepriseCore"]
+            name: "iterum",
+            dependencies: ["IterumCore"]
         ),
         .executableTarget(
-            name: "reprise-bench",
-            dependencies: ["RepriseCore"]
+            name: "iterum-bench",
+            dependencies: ["IterumCore"]
         ),
         .testTarget(
-            name: "RepriseCoreTests",
-            dependencies: ["RepriseCore"]
+            name: "IterumCoreTests",
+            dependencies: ["IterumCore"]
         ),
     ],
     swiftLanguageModes: [.v5]

@@ -10,4 +10,4 @@ jobs:
       - name: Tests
         run: swift test
       - name: Checks & benchmark
-        run: swift run -c release reprise-bench 20000
+        run: swift run -c release iterum-bench 20000
