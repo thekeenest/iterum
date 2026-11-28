@@ -68,7 +68,10 @@ struct EditorPane: View {
                 }
                 Spacer()
                 if let p = model.current {
-                    if !model.showMargin { CopyButton().padding(.trailing, 4) }
+                    if !model.showMargin {
+                        CopyButton()
+                        RunButton(height: 32).padding(.trailing, 4)
+                    }
                     ActionsButton(prompt: p)
                 }
                 NewPromptButton().padding(.leading, 4)

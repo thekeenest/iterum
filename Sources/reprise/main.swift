@@ -44,6 +44,9 @@ let help = """
   reprise show NAME                      print a prompt's raw source
   reprise cast NAME [--var k=v]… [-c]    render a template (asks for missing vars on a TTY)
                                           -c copies the result to the clipboard
+  reprise cast NAME --to AGENT           run it in a live agent's thread (see: reprise agents)
+  reprise cast NAME --new HARNESS        start a new thread with it [--cwd DIR]
+  reprise agents [--json|--harnesses]    running agents (herdr, tmux, terminals) / known harnesses
   reprise vars NAME                      list a template's variables
   reprise add TITLE [--project NAME]     save stdin as a new prompt
   reprise harvest [--min N]              find prompts you keep retyping in Claude Code / Codex
@@ -151,6 +154,9 @@ case "cast", "render", "use":
     }
     let copy = flag("-c") || flag("--copy")
     let noAttachments = flag("--no-attachments")
+    let target = option("--to")
+    let newWith = option("--new")
+    let newCwd = option("--cwd") ?? FileManager.default.currentDirectoryPath
     guard !args.isEmpty else { fail("usage: reprise cast NAME [--var k=v]") }
     let p = findPrompt(args.joined(separator: " "))
     let missing = store.variables(p).filter { values[$0.name] == nil }
@@ -166,11 +172,49 @@ case "cast", "render", "use":
     }
     let out = store.payload(p, values: values, includeAttachments: !noAttachments, clipboard: clipboardText)
     try? store.markUsed(p.id)
-    if copy {
+    if let target {
+        let snap = Agents.discover()
+        guard let a = Agents.find(target, in: snap.agents) else { fail(AgentError.notFound(target).errorDescription!) }
+        do { try Agents.send(out, to: a) } catch { fail(error.localizedDescription) }
+        FileHandle.standardError.write("\(hexColor("▶", p.color)) ran \(p.title) in \(a.harness) · \(a.title ?? a.folder) (\(a.place))\n".data(using: .utf8)!)
+    } else if let newWith {
+        let snap = Agents.discover()
+        guard let l = snap.launchers.first(where: { $0.name == newWith }) else {
+            fail("no harness named \"\(newWith)\". Known: \(snap.launchers.map(\.name).joined(separator: ", "))")
+        }
+        do {
+            let place = try Agents.launch(l, cwd: newCwd, text: out, snapshot: snap)
+            FileHandle.standardError.write("\(hexColor("▶", p.color)) started \(l.name) in \((newCwd as NSString).lastPathComponent) (\(place)) with \(p.title)\n".data(using: .utf8)!)
+        } catch { fail(error.localizedDescription) }
+    } else if copy {
         copyToClipboard(out)
         FileHandle.standardError.write("\(hexColor("✓", p.color)) copied \(p.title) (\(Template.estimateTokens(out)) tokens)\n".data(using: .utf8)!)
     } else {
         print(out)
+    }
+
+case "agents":
+    let snap = Agents.discover()
+    if flag("--json") {
+        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        print(String(decoding: try! enc.encode(snap.agents), as: UTF8.self))
+    } else if flag("--harnesses") {
+        for l in snap.launchers {
+            print("\(bold(l.name.padding(toLength: 14, withPad: " ", startingAt: 0))) \(dim(l.family))\(l.configDir.map { dim("  " + $0) } ?? "")\(l.script.map { dim("  " + $0) } ?? "")")
+        }
+    } else if snap.agents.isEmpty {
+        print(dim("No running agents found (looked in herdr, tmux, Terminal, iTerm2 and other terminals)."))
+    } else {
+        for a in snap.agents.sorted(by: { ($0.place, $0.folder) < ($1.place, $1.folder) }) {
+            let status = a.status == .unknown ? "" : a.status.rawValue
+            let cols = [a.address.padding(toLength: 8, withPad: " ", startingAt: 0),
+                        bold(a.harness.padding(toLength: 12, withPad: " ", startingAt: 0)),
+                        (a.model ?? "—").padding(toLength: 22, withPad: " ", startingAt: 0),
+                        status.padding(toLength: 8, withPad: " ", startingAt: 0),
+                        a.folder.padding(toLength: 18, withPad: " ", startingAt: 0),
+                        dim(a.title ?? "")]
+            print(cols.joined(separator: " "))
+        }
     }
 
 case "add", "new":

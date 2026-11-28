@@ -62,6 +62,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticTermination</key><false/>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
+  <key>NSAppleEventsUsageDescription</key><string>Reprise types your prompt into the Terminal or iTerm2 tab where the agent you picked is running.</string>
 </dict>
 </plist>
 PLIST

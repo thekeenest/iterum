@@ -161,6 +161,13 @@ private struct CopyLabel: View {
     }
 }
 
+/// Icon and text on one baseline, 5 pt apart.
+struct NoteLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) { configuration.icon; configuration.title }
+    }
+}
+
 // MARK: Inspector
 
 /// Beside the page: the blanks and Copy first, everything else folded away until asked for.
@@ -207,7 +214,11 @@ struct InspectorView: View {
                     } else {
                         fields
                     }
-                    CopyButton().padding(.top, 16)
+                    HStack(spacing: 8) {
+                        CopyButton()
+                        RunButton()
+                    }
+                    .padding(.top, 16)
                     note
 
                     VStack(alignment: .leading, spacing: 0) {
@@ -256,6 +267,20 @@ struct InspectorView: View {
             Text(text)
                 .font(.system(size: 11.5)).foregroundStyle(Folio.slate)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+                .transition(.opacity)
+        case .sent(let text):
+            Label { Text(text) } icon: { Image(systemName: "checkmark").font(.system(size: 9.5, weight: .bold)) }
+                .labelStyle(NoteLabelStyle())
+                .font(.system(size: 11.5)).foregroundStyle(Folio.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+                .transition(.opacity)
+        case .failed(let text):
+            Text(text)
+                .font(.system(size: 11.5)).foregroundStyle(Folio.rubric)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
                 .padding(.top, 8)
                 .transition(.opacity)
         default:

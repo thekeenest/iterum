@@ -72,6 +72,15 @@ struct RepriseCommands: Commands {
                 if model.current != nil { model.copyCurrent() } else if let id = model.selectedID { model.use(id) }
             }.keyboardShortcut(.return, modifiers: .command)
             Button("Fill Blanks") { model.focusFirstBlank() }.keyboardShortcut("j")
+            Button("Run in Agent…") {
+                guard model.current != nil else { return }
+                if !model.showMargin { model.showMargin = true }
+                model.refreshAgents()
+                model.showRunPicker = true
+            }.keyboardShortcut("r")
+            Button(model.lastAgent.map { "Run Again in \($0.harness) · \($0.title ?? $0.folder)" } ?? "Run Again") { model.runAgain() }
+                .keyboardShortcut(.return, modifiers: [.command, .option])
+                .disabled(model.current == nil)
             Button("Search") {
                 if !model.showSidebar { model.showSidebar = true }
                 model.focusSearchToken += 1

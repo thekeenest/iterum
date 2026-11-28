@@ -10,7 +10,7 @@ enum Snapshot {
         ProcessInfo.processInfo.environment["REPRISE_SNAPSHOT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 
-    /// REPRISE_DEMO=panel|fill|harvest|new|settings|noinspector|nosidebar|folds|rename|copy opens that surface on launch (for recording demos).
+    /// REPRISE_DEMO=panel|fill|harvest|new|settings|noinspector|nosidebar|folds|rename|copy|run opens that surface on launch (for recording demos).
     static func demoIfRequested() {
         if let title = ProcessInfo.processInfo.environment["REPRISE_SELECT"],
            let p = try? AppModel.shared.store.prompt(named: title) {
@@ -34,6 +34,13 @@ enum Snapshot {
             case "folds":
                 for k in ["fold.files", "fold.agents", "fold.record"] { UserDefaults.standard.set(true, forKey: k) }
             case "copy": model.copyCurrent()
+            case "run": model.refreshAgents(); model.showRunPicker = true
+            case let d where d.hasPrefix("runto:"):
+                // End-to-end check of Run against a test agent: REPRISE_DEMO=runto:%0
+                model.refreshAgents()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    if let a = model.agents.first(where: { $0.address == String(d.dropFirst(6)) }) { model.run(to: a) }
+                }
             case "rename":
                 if let pr = model.projects.first { model.renaming = .project(pr.id) }
             default: break

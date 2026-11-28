@@ -56,7 +56,7 @@ final class AppModel {
     func requestFocus(_ t: FocusTarget) { focusRequest = (t, focusRequest.token + 1) }
 
     /// What the Copy button says right now. It answers in place, where you are looking.
-    enum CopyState: Equatable { case ready, copied, missing([String]), hint(String) }
+    enum CopyState: Equatable { case ready, copied, missing([String]), hint(String), sent(String), failed(String) }
     var copyState: CopyState = .ready
     @ObservationIgnored private var copyStateWork: DispatchWorkItem?
     @ObservationIgnored private var missingWarnedAt: Date?
@@ -153,15 +153,7 @@ final class AppModel {
     /// Copy the open prompt with the values typed into its blanks.
     /// Empty blanks stop the first ⌘↩ and get focus; a second ⌘↩ within 3 s copies anyway.
     func copyCurrent() {
-        guard let p = current else { return }
-        let missing = emptyBlanks
-        if !missing.isEmpty, (missingWarnedAt.map { -$0.timeIntervalSinceNow > 3 } ?? true) {
-            missingWarnedAt = Date()
-            requestFocus(.blank(missing[0]))
-            flash(.missing(missing), for: 3)
-            return
-        }
-        missingWarnedAt = nil
+        guard let p = current, blanksReady() else { return }
         flushSave()
         copy((try? store.prompt(p.id)) ?? p, values: fillValues, quiet: true)
         if let fresh = try? store.prompt(p.id) { current?.useCount = fresh.useCount; current?.lastUsedAt = fresh.lastUsedAt }
@@ -178,6 +170,143 @@ final class AppModel {
         } else {
             flash(.copied, for: 1.4)
         }
+    }
+
+    /// Empty blanks stop the first attempt (Copy or Run) and get focus; a second one within 3 s goes ahead.
+    private func blanksReady() -> Bool {
+        let missing = emptyBlanks
+        if !missing.isEmpty, (missingWarnedAt.map { -$0.timeIntervalSinceNow > 3 } ?? true) {
+            missingWarnedAt = Date()
+            requestFocus(.blank(missing[0]))
+            flash(.missing(missing), for: 3)
+            return false
+        }
+        missingWarnedAt = nil
+        return true
+    }
+
+    // MARK: Run — hand the prompt to a live agent, in its own thread
+
+    /// Agents running now (herdr, tmux, terminals) and the commands that start new ones.
+    var agents: [LiveAgent] = []
+    var launchers: [Launcher] = []
+    var agentsLoading = false
+    var showRunPicker = false
+    @ObservationIgnored private var agentSnapshot: Agents.Snapshot?
+    /// The agent the last Run went to; ⌥⌘↩ runs there again.
+    var lastAgentID: String? = Prefs.d.string(forKey: "run.lastAgent") {
+        didSet { Prefs.d.set(lastAgentID, forKey: "run.lastAgent") }
+    }
+    var lastAgent: LiveAgent? { agents.first { $0.id == lastAgentID } }
+    /// Folder for new threads: the last agent's, else the last one chosen.
+    var runFolder: String = Prefs.d.string(forKey: "run.folder") ?? NSHomeDirectory() {
+        didSet { Prefs.d.set(runFolder, forKey: "run.folder") }
+    }
+
+    func refreshAgents() {
+        guard !agentsLoading else { return }
+        agentsLoading = true
+        Task.detached(priority: .userInitiated) {
+            let snap = Agents.discover()
+            await MainActor.run {
+                self.agentSnapshot = snap
+                self.agents = snap.agents
+                self.launchers = snap.launchers
+                self.agentsLoading = false
+                // First time: new threads open where the most recently active agent works.
+                if Prefs.d.string(forKey: "run.folder") == nil,
+                   let busiest = snap.agents.max(by: { $0.activity < $1.activity }) { self.runFolder = busiest.cwd }
+            }
+        }
+    }
+
+    /// Agents in the order the picker shows them: the last target, then its folder, then ready ones.
+    var agentsForPicker: [LiveAgent] {
+        let lastCwd = lastAgent?.cwd
+        func rank(_ a: LiveAgent) -> Int {
+            if a.id == lastAgentID { return 0 }
+            if a.cwd == lastCwd { return 1 }
+            switch a.status { case .idle, .done: return 2; case .unknown: return 3; case .working: return 4; case .blocked: return 5 }
+        }
+        return agents.sorted { (rank($0), -$0.activity, $0.place) < (rank($1), -$1.activity, $1.place) }
+    }
+
+    /// The text an agent receives: blanks filled, includes expanded, file and image paths appended.
+    private func runPayload(_ p: Prompt) -> String {
+        store.payload(p, values: fillValues, includeAttachments: true, clipboard: Paster.clipboardString)
+    }
+
+    /// ⌘R opens the picker; this sends to the chosen agent.
+    func run(to agent: LiveAgent) {
+        guard let p = current, blanksReady() else { return }
+        flushSave()
+        let fresh = (try? store.prompt(p.id)) ?? p
+        let text = runPayload(fresh)
+        lastAgentID = agent.id
+        runFolder = agent.cwd
+        showRunPicker = false
+        let where_ = "\(agent.harness) · \(agent.title ?? agent.folder)"
+        if !agent.canSubmit {
+            // A terminal Reprise can't type into: copy, and bring that window forward.
+            Paster.copy(text)
+            markPlayed(fresh)
+            if let app = agent.app, let running = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == app }) {
+                running.activate()
+            }
+            flash(.hint("Copied. Paste it into \(agent.place) with ⌘V, then ↩."), for: 5)
+            return
+        }
+        flash(.hint("Sending to \(where_)…"), for: 10)
+        Task.detached(priority: .userInitiated) {
+            do {
+                try Agents.send(text, to: agent)
+                await MainActor.run {
+                    self.markPlayed(fresh)
+                    self.flash(.sent("Sent to \(where_)" + (agent.isBusy ? ". It’s busy, so it will read it next." : ".")), for: 3.5)
+                }
+            } catch {
+                await MainActor.run {
+                    self.flash(.failed(error.localizedDescription), for: 6)
+                    if (error as? AgentError) == .gone { self.refreshAgents() }
+                }
+            }
+        }
+    }
+
+    /// ⌥⌘↩: run again in the last agent, or open the picker when there is none.
+    func runAgain() {
+        if let a = lastAgent { run(to: a) } else { showRunPicker = true; refreshAgents() }
+    }
+
+    /// A new thread: `launcher` in `folder`, with this prompt as its first message.
+    func runNew(_ launcher: Launcher, in folder: String) {
+        guard let p = current, blanksReady() else { return }
+        flushSave()
+        let fresh = (try? store.prompt(p.id)) ?? p
+        let text = runPayload(fresh)
+        runFolder = folder
+        showRunPicker = false
+        let snap = agentSnapshot
+        flash(.hint("Starting \(launcher.name)…"), for: 10)
+        Task.detached(priority: .userInitiated) {
+            do {
+                let place = try Agents.launch(launcher, cwd: folder, text: text, snapshot: snap)
+                await MainActor.run {
+                    self.markPlayed(fresh)
+                    self.flash(.sent("Started \(launcher.name) in \((folder as NSString).lastPathComponent), in \(place)."), for: 3.5)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.refreshAgents() }
+                }
+            } catch {
+                await MainActor.run { self.flash(.failed(error.localizedDescription), for: 6) }
+            }
+        }
+    }
+
+    private func markPlayed(_ p: Prompt) {
+        try? store.markUsed(p.id)
+        Prefs.rememberValues(fillValues, for: p.id)
+        if let fresh = try? store.prompt(p.id) { current?.useCount = fresh.useCount; current?.lastUsedAt = fresh.lastUsedAt }
+        reloadList()
     }
 
     @ObservationIgnored private var pendingBody: (ID, String)?
