@@ -212,27 +212,33 @@ struct ToastView: View {
     }
 }
 
-/// The brand mark: an italic serif i, its dot in rubric, and the dot again, a step ahead.
-/// Same geometry as the app icon (scripts/make-icon.swift), scaled from its 600-unit pane.
+/// The repeat sign from written music: a heavy bar, a thin bar, two dots. "Play it again."
+/// Same proportions as the app icon (scripts/make-icon.swift).
 struct IterumMark: View {
     var size: CGFloat = 32
     var ink: Color = Folio.ink
     var dot: Color = Folio.rubric
     var body: some View {
-        let u = size / 600
-        ZStack {
-            Text("ı").font(.system(size: 640 * u, weight: .semibold, design: .serif).italic())
-                .foregroundStyle(ink).offset(x: -14 * u, y: 52 * u)
-            Circle().fill(dot.opacity(0.38)).frame(width: 74 * u, height: 74 * u).offset(x: 124 * u, y: -214 * u)
-            Circle().fill(dot).frame(width: 100 * u, height: 100 * u).offset(x: 40 * u, y: -172 * u)
+        let h = size * 0.84
+        let thick = h * 0.24, thin = h * 0.08, gap = h * 0.12, dotGap = h * 0.15, d = h * 0.2
+        HStack(spacing: 0) {
+            RoundedRectangle(cornerRadius: h * 0.025, style: .continuous).fill(ink).frame(width: thick, height: h)
+            Spacer().frame(width: gap)
+            RoundedRectangle(cornerRadius: h * 0.02, style: .continuous).fill(ink).frame(width: thin, height: h)
+            Spacer().frame(width: dotGap)
+            VStack(spacing: h * 0.17) {
+                Circle().fill(dot).frame(width: d, height: d)
+                Circle().fill(dot).frame(width: d, height: d)
+            }
         }
+        .offset(x: h * 0.02)
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 
     /// A monochrome template of the mark for the menu bar.
     @MainActor static let menuBarImage: NSImage = {
-        let r = ImageRenderer(content: IterumMark(size: 22, ink: .black, dot: .black).frame(width: 18, height: 18))
+        let r = ImageRenderer(content: IterumMark(size: 18, ink: .black, dot: .black))
         r.scale = 2
         let img = r.nsImage ?? NSImage(systemSymbolName: "text.cursor", accessibilityDescription: nil)!
         img.isTemplate = true
