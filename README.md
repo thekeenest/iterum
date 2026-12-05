@@ -100,14 +100,16 @@ cat spec.md | iterum add "Payments spec" --project Work
 
 ## Install
 
-Requires macOS 26.
+Requires macOS 26, on Apple silicon or Intel, and the Command Line Tools (`xcode-select --install`).
 
 ```bash
 git clone https://github.com/thekeenest/iterum && cd iterum
 scripts/build-app.sh --install
 ```
 
-This builds `Iterum.app` into `/Applications` and links `iterum` into `~/.local/bin`. To press ⌘V or type into a terminal for you, Iterum asks for Accessibility and Automation access the first time it needs them.
+This builds `Iterum.app` into `/Applications` and links the `iterum` command into `~/.local/bin`.
+
+To press ⌘V or type into a terminal for you, Iterum asks for Accessibility and Automation access the first time it needs them.
 
 ## Keyboard
 
