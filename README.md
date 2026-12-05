@@ -42,6 +42,8 @@ Prompts live in spaces and projects, on a page built for long text. A 4 MB spec 
 
 `{{@diff}}` sends a diffstat and, when the change is small, the diff itself. It never inlines `.env` files, keys or anything named like a secret.
 
+Code goes in fenced blocks (```` ``` ````). Each block shows as one panel with its language, syntax colours and a **Copy** button that copies just the code. ⌥⌘C wraps the selected lines in a block, and Return after an opening fence closes it for you.
+
 ## Run it anywhere
 
 <img src="docs/assets/run-picker.png" alt="Run in…: live agent sessions across harnesses, two picked, Run in 2" width="100%" />
@@ -116,6 +118,7 @@ This builds `Iterum.app` into `/Applications` and links `iterum` into `~/.local/
 | ⌘R | Run in… |
 | ⌥⌘↩ | Run again in the last agent |
 | ⌘J | Fill blanks |
+| ⌥⌘C | Code block |
 | ⌘N / ⇧⌘N / ⌥⌘N | New prompt / project / space |
 | ⌘K | Search |
 | ⇧⌘T | Make it an agent command |

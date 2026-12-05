@@ -96,6 +96,11 @@ struct IterumCommands: Commands {
             Divider()
             Button("Move to Trash") { if let id = model.selectedID { model.trash(id) } }
         }
+        CommandMenu("Format") {
+            // Sent to the editor: wraps the selected lines in a fence, or starts an empty code block.
+            Button("Code Block") { NSApp.sendAction(#selector(PromptTextView.insertCodeBlock(_:)), to: nil, from: nil) }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+        }
         CommandGroup(replacing: .printItem) {}
         CommandGroup(after: .toolbar) {
             Picker("Finish", selection: Binding(get: { Variant.finish }, set: { Variant.set(finish: $0) })) {

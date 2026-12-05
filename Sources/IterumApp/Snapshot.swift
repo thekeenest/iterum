@@ -51,6 +51,18 @@ enum Snapshot {
                 model.refreshAgents()
                 model.demoPicked = wanted.map { "tmux:\($0)" }
                 model.showRunPicker = true
+            case let d where d.hasPrefix("typetest"):
+                // Typing check: ITERUM_DEMO=typetest:<fraction>:<keys> types into the selected prompt
+                // with real key events and logs, per key, whether the caret stays on screen and drawn.
+                let parts = d.split(separator: ":").dropFirst().compactMap { Double($0) }
+                TypeTest.run(at: parts.first ?? 0.45, keys: Int(parts.dropFirst().first ?? 40))
+            case let d where d.hasPrefix("caretlab:"):
+                // Bisect the caret: ITERUM_DEMO=caretlab:plain|prompt|highlight
+                CaretLab.run(String(d.dropFirst(9)))
+            case let d where d.hasPrefix("hlcheck"):
+                // Incremental restyling must equal a fresh full pass: ITERUM_DEMO=hlcheck:<rounds>
+                HighlightCheck.run(rounds: Int(d.split(separator: ":").dropFirst().first ?? "300") ?? 300)
+            case "interactcheck": InteractCheck.run()
             case "rename":
                 if let pr = model.projects.first { model.renaming = .project(pr.id) }
             default: break

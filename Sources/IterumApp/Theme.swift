@@ -130,6 +130,13 @@ enum Folio {
     static let nsRubric = dyn { Wine.text }
     static let nsWash = dyn({ s.ink }, alpha: (s.washAlpha.light, s.washAlpha.dark))
     static let nsSelection = dyn({ Wine.text }, alpha: (0.16, 0.28))
+    /// Code blocks: one quiet panel, and four muted inks for syntax. Rubric stays reserved for blanks.
+    static let nsCodePanel = dyn({ s.ink }, alpha: (0.035, 0.045))
+    static let nsCodeHeader = dyn({ s.ink }, alpha: (0.04, 0.05))
+    static let nsCodeKeyword = dyn { Style.Pair(light: "#7A3B8F", dark: "#C4A2DA") }
+    static let nsCodeType = dyn { Style.Pair(light: "#2B6872", dark: "#88BFC7") }
+    static let nsCodeString = dyn { Style.Pair(light: "#4A6E2F", dark: "#AACA90") }
+    static let nsCodeNumber = dyn { Style.Pair(light: "#995915", dark: "#DEAF72") }
 
     static let paper = Color(nsColor: nsPaper)
     static let paperMid = Color(nsColor: nsPaperMid)

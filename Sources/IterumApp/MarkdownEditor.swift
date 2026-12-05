@@ -58,9 +58,11 @@ struct MarkdownEditor: NSViewRepresentable {
         c.textView = tv
         c.highlighter = Highlighter(font: font, size: fontSize)
         tv.typingAttributes = c.highlighter.base
-        tv.textStorage?.delegate = c
+        tv.textLayoutManager?.delegate = c
         tv.string = initialText
         c.highlighter.fullPass(tv.textStorage!)
+        // Attached after loading, so the initial text isn't restyled a second time as an "edit".
+        tv.textStorage?.delegate = c
         tv.delegate = c
 
         scroll.documentView = tv
@@ -82,21 +84,92 @@ struct MarkdownEditor: NSViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate, NSTextLayoutManagerDelegate {
         var parent: MarkdownEditor
         weak var textView: PromptTextView?
         var highlighter: Highlighter!
+        /// Characters edited since the last restyle, in current coordinates, and the net change in length.
+        private var pending: NSRange?
+        private var pendingDelta = 0
+        private var flushScheduled = false
 
         init(_ parent: MarkdownEditor) { self.parent = parent }
 
         func textDidChange(_ notification: Notification) {
             guard let tv = textView else { return }
+            tv.needsDisplay = true   // code panels follow the layout
             parent.onChange(tv.string)
         }
 
+        /// A plain-text view gives every typed character the same typing attributes. Restyling is
+        /// deferred (see below), so new text would show in body style for a frame and then snap to the
+        /// paragraph's real style: inside a code block or heading the line height flipped on every key and
+        /// the text below trembled. New text takes the style already at the caret instead.
+        func textView(_ tv: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+            matchTypingAttributes(tv, at: range.location)
+            return true
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let tv = textView else { return }
+            matchTypingAttributes(tv, at: tv.selectedRange().location)
+        }
+
+        private func matchTypingAttributes(_ tv: NSTextView, at loc: Int) {
+            guard let s = tv.textStorage, s.length > 0, highlighter != nil else { return }
+            let ns = s.string as NSString
+            let para = ns.paragraphRange(for: NSRange(location: min(loc, ns.length), length: 0))
+            // The character before the caret in the same paragraph, else the paragraph's first character
+            // (its newline when empty), else the body style.
+            let at: Int?
+            if loc > para.location { at = loc - 1 }
+            else if para.length > 0 { at = para.location }
+            else { at = nil }
+            var attrs = at.map { s.attributes(at: $0, effectiveRange: nil) } ?? highlighter.base
+            attrs[.backgroundColor] = nil
+            attrs[.underlineStyle] = nil
+            tv.typingAttributes = attrs
+        }
+
+        /// Restyling waits for the next turn of the run loop. Changing attributes while the text view is
+        /// still inside its own edit makes TextKit 2 hide the insertion point and misplace it, so the caret
+        /// vanished for as long as you kept typing.
         func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) {
             guard mask.contains(.editedCharacters) else { return }
-            highlighter.incremental(storage, edited: range)
+            if var p = pending {
+                // Move the earlier range through this edit, then cover both.
+                let oldEnd = range.location + range.length - delta
+                if p.location >= oldEnd { p.location += delta }
+                else if NSMaxRange(p) > range.location { p.length = max(0, p.length + delta) }
+                pending = NSUnionRange(p, range)
+            } else {
+                pending = range
+            }
+            pendingDelta += delta
+            guard !flushScheduled else { return }
+            flushScheduled = true
+            DispatchQueue.main.async { [weak self] in self?.flush() }
+        }
+
+        func flush() {
+            flushScheduled = false
+            guard let s = textView?.textStorage, let edited = pending else { return }
+            // Leave text being composed (input methods, press-and-hold accents) alone until it is committed.
+            if textView?.hasMarkedText() == true { return }
+            pending = nil
+            let delta = pendingDelta; pendingDelta = 0
+            let r = NSIntersectionRange(edited, NSRange(location: 0, length: s.length))
+            highlighter.update(s, edited: NSRange(location: min(edited.location, s.length), length: r.length), delta: delta)
+            textView?.needsDisplay = true
+        }
+
+        func textLayoutManager(_ textLayoutManager: NSTextLayoutManager, textLayoutFragmentFor location: NSTextLocation,
+                               in textElement: NSTextElement) -> NSTextLayoutFragment {
+            if let p = textElement as? NSTextParagraph, p.attributedString.length > 0,
+               let raw = p.attributedString.attribute(.iterumCode, at: 0, effectiveRange: nil) as? Int {
+                return CodeBlockFragment(textElement: textElement, range: textElement.elementRange, role: CodeRole(rawValue: raw))
+            }
+            return NSTextLayoutFragment(textElement: textElement, range: textElement.elementRange)
         }
     }
 }
@@ -106,6 +179,8 @@ final class PromptTextView: NSTextView {
     /// The text sits at a book measure, left-aligned to the page's inset, not stretched across the window.
     var leftInset: CGFloat = 44
     var measure: CGFloat = 660
+    /// The code block whose Copy button was just used (its opening line's offset), shown as "Copied".
+    var copiedBlock: Int?
 
     override var textContainerOrigin: NSPoint {
         NSPoint(x: leftInset, y: textContainerInset.height)
@@ -154,6 +229,193 @@ final class PromptTextView: NSTextView {
     override func insertTab(_ sender: Any?) {
         insertText("    ", replacementRange: selectedRange())
     }
+
+    // MARK: Code blocks
+
+    /// Return at the end of an opening fence that has no closing fence yet closes the block,
+    /// leaving the caret on the empty line inside it.
+    override func insertNewline(_ sender: Any?) {
+        let ns = string as NSString
+        let sel = selectedRange()
+        if sel.length == 0, !hasMarkedText() {
+            let line = ns.lineRange(for: NSRange(location: sel.location, length: 0))
+            let lineEnd = NSMaxRange(line) - (NSMaxRange(line) > line.location && ns.character(at: NSMaxRange(line) - 1) == 10 ? 1 : 0)
+            if sel.location == lineEnd,
+               let fence = Highlighter.findFences(ns).first(where: { $0.open.location == line.location }),
+               fence.close == nil {
+                let indent = Highlighter.fenceIndent(ns.substring(with: line))
+                insertText("\n" + indent + "\n" + indent + "```", replacementRange: sel)
+                setSelectedRange(NSRange(location: sel.location + 1 + (indent as NSString).length, length: 0))
+                return
+            }
+        }
+        super.insertNewline(sender)
+    }
+
+    /// Format ▸ Code Block: wraps the selected lines in a fence, or starts an empty block.
+    @objc func insertCodeBlock(_ sender: Any?) {
+        let ns = string as NSString
+        let sel = selectedRange()
+        if sel.length > 0 {
+            let lines = ns.lineRange(for: sel)
+            var body = ns.substring(with: lines)
+            if body.hasSuffix("\n") { body.removeLast() }
+            let atEnd = NSMaxRange(lines) >= ns.length && !ns.substring(with: lines).hasSuffix("\n")
+            let text = "```\n" + body + "\n```" + (atEnd ? "" : "\n")
+            insertText(text, replacementRange: lines)
+            setSelectedRange(NSRange(location: lines.location + 3, length: 0))
+        } else {
+            let line = ns.lineRange(for: sel)
+            let lineText = ns.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines)
+            // On an empty line the block takes that line; otherwise it opens below the current one.
+            let lead = lineText.isEmpty ? "" : "\n"
+            let at = lineText.isEmpty ? sel.location : NSMaxRange(line) - (ns.substring(with: line).hasSuffix("\n") ? 1 : 0)
+            insertText(lead + "```\n\n```", replacementRange: NSRange(location: at, length: 0))
+            setSelectedRange(NSRange(location: at + (lead as NSString).length + 4, length: 0))
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        drawCodePanels(in: dirtyRect)
+    }
+
+    /// One outlined panel per code block, from the fragments TextKit 2 has laid out in the viewport.
+    /// A block that runs past the viewport is drawn open-ended on that side.
+    private func drawCodePanels(in dirtyRect: NSRect) {
+        guard let tlm = textLayoutManager, let viewport = tlm.textViewportLayoutController.viewportRange else { return }
+        let origin = textContainerOrigin
+        let width = textContainer?.size.width ?? 0
+        var blocks: [(top: CGFloat, bottom: CGFloat, header: CodeBlockFragment?, openTop: Bool, openBottom: Bool)] = []
+        var current: (top: CGFloat, bottom: CGFloat, header: CodeBlockFragment?, openTop: Bool, openBottom: Bool)?
+        tlm.enumerateTextLayoutFragments(from: viewport.location, options: [.ensuresLayout]) { f in
+            if tlm.offset(from: viewport.endLocation, to: f.rangeInElement.location) > 0 { return false }
+            guard let code = f as? CodeBlockFragment else {
+                if let c = current { blocks.append(c); current = nil }
+                return true
+            }
+            if code.role.contains(.top) || current == nil {
+                if let c = current { blocks.append(c) }
+                let top = code.role.contains(.top)
+                current = (top ? code.panelTop : f.layoutFragmentFrame.minY - 40, f.layoutFragmentFrame.maxY,
+                           code.role.contains(.header) ? code : nil, !top, true)
+            }
+            current?.bottom = code.role.contains(.bottom) ? code.panelBottom : f.layoutFragmentFrame.maxY
+            if code.role.contains(.bottom) { current?.openBottom = false; blocks.append(current!); current = nil }
+            return true
+        }
+        if var c = current { c.bottom += 40; blocks.append(c) }
+        guard !blocks.isEmpty else { return }
+
+        let fill = Folio.nsCodePanel, header = Folio.nsCodeHeader, rule = Folio.nsRule
+        for b in blocks {
+            let rect = NSRect(x: origin.x + 0.5, y: origin.y + b.top + 0.5, width: width - 1, height: b.bottom - b.top - 1)
+            guard rect.intersects(dirtyRect.insetBy(dx: 0, dy: -20)) else { continue }
+            let path = NSBezierPath(roundedRect: rect, xRadius: CodeBlockFragment.radius, yRadius: CodeBlockFragment.radius)
+            fill.setFill(); path.fill()
+            if let h = b.header {
+                NSGraphicsContext.saveGraphicsState()
+                path.addClip()
+                let divider = origin.y + h.headerDivider
+                header.setFill(); NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: divider - rect.minY).fill()
+                rule.setFill(); NSRect(x: rect.minX, y: divider.rounded(), width: rect.width, height: 1).fill()
+                NSGraphicsContext.restoreGraphicsState()
+                let r = h.copyButtonRect.offsetBy(dx: origin.x + h.layoutFragmentFrame.minX, dy: origin.y + h.layoutFragmentFrame.minY)
+                let offset = tlm.offset(from: tlm.documentRange.location, to: h.rangeInElement.location)
+                CodeBlockFragment.copyLabel(copied: copiedBlock == offset).draw(at: r.origin)
+            }
+            rule.setStroke(); path.lineWidth = 1; path.stroke()
+        }
+    }
+
+    private func codeFragment(at event: NSEvent) -> (CodeBlockFragment, CGPoint)? {
+        guard let tlm = textLayoutManager else { return nil }
+        let p = convert(event.locationInWindow, from: nil)
+        let cp = CGPoint(x: p.x - textContainerOrigin.x, y: p.y - textContainerOrigin.y)
+        guard let f = tlm.textLayoutFragment(for: cp) as? CodeBlockFragment, f.role.contains(.header) else { return nil }
+        return (f, CGPoint(x: cp.x - f.layoutFragmentFrame.minX, y: cp.y - f.layoutFragmentFrame.minY))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let (f, local) = codeFragment(at: event), f.copyButtonRect.insetBy(dx: -6, dy: -4).contains(local),
+           let tlm = textLayoutManager, let tcm = tlm.textContentManager {
+            let offset = tcm.offset(from: tcm.documentRange.location, to: f.rangeInElement.location)
+            if let fence = Highlighter.findFences(string as NSString).first(where: { $0.open.location == offset }) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(fence.copyText(in: string as NSString), forType: .string)
+                copiedBlock = offset
+                needsDisplay = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+                    guard let self, self.copiedBlock == offset else { return }
+                    self.copiedBlock = nil
+                    self.needsDisplay = true
+                }
+            }
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        if let (f, local) = codeFragment(at: event), f.copyButtonRect.insetBy(dx: -6, dy: -4).contains(local) {
+            NSCursor.pointingHand.set()
+        }
+    }
+}
+
+extension NSAttributedString.Key {
+    /// Marks a paragraph as part of a fenced code block; the value is a `CodeRole` raw value.
+    static let iterumCode = NSAttributedString.Key("IterumCodeBlock")
+}
+
+/// Where a paragraph sits in its code block.
+struct CodeRole: OptionSet {
+    let rawValue: Int
+    static let top = CodeRole(rawValue: 1)      // first row: rounded top
+    static let bottom = CodeRole(rawValue: 2)   // last row: rounded bottom
+    static let header = CodeRole(rawValue: 4)   // the opening fence, shown as the header with Copy
+    static let footer = CodeRole(rawValue: 8)   // the closing fence
+}
+
+/// A paragraph inside a fenced code block. It only carries its role and geometry; the text view draws
+/// each block's panel in one piece behind the text (see `PromptTextView.drawCodePanels`), because
+/// TextKit 2 renders every paragraph in its own layer and per-paragraph slices of a translucent fill
+/// leave seams where they meet.
+final class CodeBlockFragment: NSTextLayoutFragment {
+    let role: CodeRole
+    static let padTop: CGFloat = 7, padBottom: CGFloat = 7, padX: CGFloat = 14, radius: CGFloat = 8
+
+    init(textElement: NSTextElement, range: NSTextRange?, role: CodeRole) {
+        self.role = role
+        super.init(textElement: textElement, range: range)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// The panel's top and bottom edges in container coordinates, for the first and last rows.
+    var panelTop: CGFloat { layoutFragmentFrame.minY + (textLineFragments.first?.typographicBounds.minY ?? 0) - Self.padTop }
+    var panelBottom: CGFloat {
+        layoutFragmentFrame.minY + (textLineFragments.last?.typographicBounds.maxY ?? layoutFragmentFrame.height) + Self.padBottom
+    }
+    /// Bottom of the header row (where its divider sits), in container coordinates.
+    var headerDivider: CGFloat {
+        layoutFragmentFrame.minY + (textLineFragments.first?.typographicBounds.maxY ?? 0) + 3
+    }
+
+    /// The Copy button, at the right of the header row, in fragment coordinates.
+    var copyButtonRect: CGRect {
+        guard role.contains(.header), let line = textLineFragments.first else { return .zero }
+        let size = Self.copyLabel(copied: false).size()
+        let w = max(size.width, Self.copyLabel(copied: true).size().width)
+        let width = textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
+        let b = line.typographicBounds
+        return CGRect(x: width - layoutFragmentFrame.minX - Self.padX - w, y: b.midY - size.height / 2, width: w, height: size.height)
+    }
+
+    static func copyLabel(copied: Bool) -> NSAttributedString {
+        NSAttributedString(string: copied ? "Copied" : "Copy",
+                           attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: Folio.nsSlate])
+    }
 }
 
 /// Markdown + prompt-engineering aware highlighter, in the edition's inks.
@@ -167,6 +429,8 @@ final class Highlighter {
     private let size: CGFloat
     private let mono: NSFont
     private let monoStrong: NSFont
+    private let monoSmall: NSFont
+    private let labelFont: NSFont
     private let bodyFont: NSFont
     private let boldFont: NSFont
     private let italicFont: NSFont
@@ -175,7 +439,7 @@ final class Highlighter {
     private let tertiary = Folio.nsAsh
     private let rubric = Folio.nsRubric
     private let codeBG = Folio.nsWash
-    private var fences: [NSRange] = []
+    private(set) var fences: [Fence] = []
 
     private static let rx: (String) -> NSRegularExpression = { try! NSRegularExpression(pattern: $0, options: [.anchorsMatchLines]) }
     private static let heading = rx(#"^(#{1,6})[ \t]+.*$"#)
@@ -197,6 +461,8 @@ final class Highlighter {
         italicFont = NSFontManager.shared.convert(bodyFont, toHaveTrait: .italicFontMask)
         mono = .monospacedSystemFont(ofSize: size * 0.84, weight: .regular)
         monoStrong = .monospacedSystemFont(ofSize: size * 0.84, weight: .semibold)
+        monoSmall = .monospacedSystemFont(ofSize: size * 0.72, weight: .regular)
+        labelFont = .systemFont(ofSize: size * 0.74, weight: .medium)
         let para = NSMutableParagraphStyle()
         para.lineHeightMultiple = font == .mono ? 1.3 : Folio.style.lineHeight
         para.paragraphSpacing = size * 0.45
@@ -230,47 +496,147 @@ final class Highlighter {
         step(0)
     }
 
-    func incremental(_ s: NSTextStorage, edited: NSRange) {
+    /// Restyles after an edit. `edited` is in current coordinates; `delta` is the change in length.
+    /// Typing restyles only the touched paragraphs. Only a change to the fences themselves (a fence line
+    /// added, removed or retyped) restyles further, because it moves where code begins and ends.
+    /// Restyling every fenced range on each keystroke used to invalidate the whole layout of a long
+    /// prompt, and TextKit 2 then scrolled away from the line being typed.
+    func update(_ s: NSTextStorage, edited: NSRange, delta: Int) {
         let ns = s.string as NSString
-        let newFences = Highlighter.findFences(ns)
-        if newFences != fences {
-            fences = newFences
-            paint(s, in: NSRange(location: 0, length: s.length))
-            return
-        }
-        // Re-style just the touched paragraphs (+1 neighbour to catch multi-line constructs).
-        var r = ns.paragraphRange(for: edited)
-        if r.location > 0 { r = NSUnionRange(r, ns.paragraphRange(for: NSRange(location: r.location - 1, length: 0))) }
-        if NSMaxRange(r) < ns.length { r = NSUnionRange(r, ns.paragraphRange(for: NSRange(location: NSMaxRange(r), length: 0))) }
-        paint(s, in: r)
-    }
+        let new = Highlighter.findFences(ns)
+        let old = fences
+        fences = new
+        var dirty = ns.paragraphRange(for: edited)
+        if dirty.location > 0 { dirty = NSUnionRange(dirty, ns.paragraphRange(for: NSRange(location: dirty.location - 1, length: 0))) }
+        if NSMaxRange(dirty) < ns.length { dirty = NSUnionRange(dirty, ns.paragraphRange(for: NSRange(location: NSMaxRange(dirty), length: 0))) }
 
-    static func findFences(_ ns: NSString) -> [NSRange] {
-        var out: [NSRange] = []
-        var search = NSRange(location: 0, length: ns.length)
-        var open: Int?
-        while true {
-            let r = ns.range(of: "```", options: [], range: search)
-            if r.location == NSNotFound { break }
-            let lineStart = ns.lineRange(for: NSRange(location: r.location, length: 0)).location
-            let prefix = ns.substring(with: NSRange(location: lineStart, length: r.location - lineStart))
-            if prefix.trimmingCharacters(in: .whitespaces).isEmpty {
-                if let o = open {
-                    let end = NSMaxRange(ns.lineRange(for: r))
-                    out.append(NSRange(location: o, length: end - o))
-                    open = nil
-                } else {
-                    open = lineStart
+        // Map the old fence lines through the edit and compare them with the new ones.
+        let oldEnd = edited.location + edited.length - delta
+        func mapped(_ p: Int) -> Int? { p < edited.location ? p : (p >= oldEnd ? p + delta : nil) }
+        let oldMarks = old.flatMap { f in [(mapped(f.open.location), f.lang)] + (f.close.map { [(mapped($0.location), "")] } ?? []) }
+        let newMarks = new.flatMap { f in [(Optional(f.open.location), f.lang)] + (f.close.map { [(Optional($0.location), "")] } ?? []) }
+        var firstChange: Int?
+        if oldMarks.count != newMarks.count {
+            let pairs = Array(zip(oldMarks, newMarks))
+            let i = pairs.firstIndex { $0.0.0 != $0.1.0 } ?? pairs.count
+            let at = i < newMarks.count ? (newMarks[i].0 ?? edited.location) : edited.location
+            firstChange = min(at, edited.location)
+        } else {
+            let painted = dirty
+            for (o, n) in zip(oldMarks, newMarks) {
+                // A fence line that was edited and still starts inside the repainted paragraphs: the same
+                // structure, but repaint its whole block, since the rows around it change role.
+                let inside = o.0 == nil && n.0.map { $0 >= painted.location && $0 < NSMaxRange(painted) } == true
+                if o.0 != n.0 && !inside { firstChange = min(n.0 ?? edited.location, edited.location); break }
+                if inside, let f = new.first(where: { $0.open.location == n.0 || $0.close?.location == n.0 }) {
+                    dirty = NSUnionRange(dirty, f.range)
+                }
+                if o.1 != n.1, let f = new.first(where: { $0.open.location == n.0 }) {
+                    // The language changed: repaint that block's code.
+                    dirty = NSUnionRange(dirty, f.range)
                 }
             }
-            let next = NSMaxRange(r)
+        }
+        // Strings and comments in code can span lines, so an edit in a block with a language
+        // repaints the whole block (up to 16k characters; larger blocks are coloured line by line everywhere).
+        for f in new where f.range.length <= Highlighter.wholeBlockLimit && NSIntersectionRange(f.range, dirty).length > 0
+            && CodeSyntax.for(f.lang) != nil {
+            dirty = NSUnionRange(dirty, f.range)
+        }
+        if let from = firstChange {
+            // Code begins or ends somewhere new: everything after the change can flip.
+            let start = ns.paragraphRange(for: NSRange(location: min(from, ns.length), length: 0)).location
+            dirty = NSUnionRange(dirty, NSRange(location: start, length: ns.length - start))
+        }
+        apply(s, in: dirty)
+    }
+
+    /// Styles `range` in a scratch copy and writes back only the paragraphs whose attributes changed.
+    /// Every attribute write makes TextKit 2 throw away that paragraph's layout (and re-estimate the
+    /// heights around it), so unchanged paragraphs are left alone: the line being typed stays put.
+    private func apply(_ s: NSTextStorage, in range: NSRange) {
+        guard range.length > 0 else { return }
+        let scratch = NSMutableAttributedString(string: s.string)
+        paint(scratch, in: range)
+        let ns = s.string as NSString
+        var changed: [NSRange] = []
+        var at = range.location
+        while at < NSMaxRange(range) {
+            let para = ns.paragraphRange(for: NSRange(location: at, length: 0))
+            guard para.length > 0 else { break }
+            if !s.attributedSubstring(from: para).isEqual(to: scratch.attributedSubstring(from: para)) { changed.append(para) }
+            at = NSMaxRange(para)
+        }
+        guard !changed.isEmpty else { return }
+        s.beginEditing()
+        for p in changed { scratch.enumerateAttributes(in: p) { a, r, _ in s.setAttributes(a, range: r) } }
+        s.endEditing()
+    }
+
+    /// A fenced code block. Positions are UTF-16 offsets into the text.
+    struct Fence: Equatable {
+        var open: NSRange           // the opening fence line, with its newline
+        var close: NSRange?         // the closing fence line, or nil while the block is still open
+        var lang: String
+        var end: Int                // end of the closing line, or of the text
+        var range: NSRange { NSRange(location: open.location, length: end - open.location) }
+        /// The code itself: everything between the fence lines.
+        var code: NSRange {
+            let start = NSMaxRange(open)
+            let stop = max(start, close?.location ?? end)
+            return NSRange(location: start, length: stop - start)
+        }
+        /// What Copy puts on the clipboard: the code without the newline before the closing fence.
+        func copyText(in ns: NSString) -> String {
+            var t = ns.substring(with: code)
+            if t.hasSuffix("\n") { t.removeLast() }
+            return t
+        }
+    }
+
+    /// The fence marker that opens a line (three or more backticks), if any.
+    static func fenceMarker(_ line: String) -> (ticks: Int, info: String)? {
+        let t = line.drop { $0 == " " || $0 == "\t" }
+        guard line.count - t.count <= 3 else { return nil }
+        let ticks = t.prefix { $0 == "`" }.count
+        guard ticks >= 3 else { return nil }
+        let info = t.dropFirst(ticks).trimmingCharacters(in: .whitespacesAndNewlines)
+        if info.contains("`") { return nil }
+        return (ticks, info)
+    }
+
+    static func fenceIndent(_ line: String) -> String { String(line.prefix { $0 == " " || $0 == "\t" }) }
+
+    /// CommonMark-style fences: a closing fence has at least as many backticks and no info string,
+    /// so a "```swift" line inside a block is code, not the end of it.
+    static func findFences(_ ns: NSString) -> [Fence] {
+        var out: [Fence] = []
+        var open: (line: NSRange, ticks: Int, lang: String)?
+        var search = NSRange(location: 0, length: ns.length)
+        while search.length > 0 {
+            let r = ns.range(of: "```", options: [], range: search)
+            if r.location == NSNotFound { break }
+            let line = ns.lineRange(for: NSRange(location: r.location, length: 0))
+            let text = ns.substring(with: line)
+            if let m = fenceMarker(text) {
+                if let o = open {
+                    if m.info.isEmpty && m.ticks >= o.ticks {
+                        out.append(Fence(open: o.line, close: line, lang: o.lang, end: NSMaxRange(line)))
+                        open = nil
+                    }
+                } else {
+                    let lang = m.info.split(separator: " ").first.map { String($0).lowercased() } ?? ""
+                    open = (line, m.ticks, lang)
+                }
+            }
+            let next = NSMaxRange(line)
             search = NSRange(location: next, length: ns.length - next)
         }
-        if let o = open { out.append(NSRange(location: o, length: ns.length - o)) }
+        if let o = open { out.append(Fence(open: o.line, close: nil, lang: o.lang, end: ns.length)) }
         return out
     }
 
-    private func paint(_ s: NSTextStorage, in range: NSRange) {
+    private func paint(_ s: NSMutableAttributedString, in range: NSRange) {
         guard range.length > 0 else { return }
         let ns = s.string as NSString
         s.setAttributes(base, range: range)
@@ -309,10 +675,9 @@ final class Highlighter {
             s.addAttributes([.font: mono, .backgroundColor: codeBG], range: m.range)
         }
 
-        // Fenced code blocks.
-        for f in fences where NSIntersectionRange(f, range).length > 0 {
-            let r = NSIntersectionRange(f, range)
-            s.addAttributes([.font: mono, .backgroundColor: codeBG, .foregroundColor: text], range: r)
+        // Fenced code blocks: drawn as a panel by CodeBlockFragment, coloured by CodeSyntax.
+        for f in fences where NSIntersectionRange(f.range, range).length > 0 || (f.range.length == 0 && f.open.location == range.location) {
+            paintFence(s, f, in: range)
         }
 
         // Template placeholders — painted last so they win.
@@ -361,4 +726,190 @@ final class Highlighter {
             }
         }
     }
+
+    // MARK: Code blocks
+
+    static let wholeBlockLimit = 16_000
+
+    /// Colours the tokens of `block` that fall inside `clip`, tokenizing from the block's start.
+    private func colourClipped(_ s: NSMutableAttributedString, _ syntax: CodeSyntax, block: NSRange, clip: NSRange) {
+        let scratch = NSMutableAttributedString(string: (s.string as NSString).substring(with: block))
+        syntax.paint(scratch, in: NSRange(location: 0, length: scratch.length), keyword: Folio.nsCodeKeyword, type: Folio.nsCodeType,
+                     string: Folio.nsCodeString, number: Folio.nsCodeNumber, comment: tertiary)
+        let local = NSRange(location: clip.location - block.location, length: clip.length)
+        scratch.enumerateAttribute(.foregroundColor, in: local) { v, r, _ in
+            if let v { s.addAttribute(.foregroundColor, value: v, range: NSRange(location: r.location + block.location, length: r.length)) }
+        }
+    }
+
+    private func codePara(_ role: CodeRole) -> NSParagraphStyle {
+        let p = NSMutableParagraphStyle()
+        p.lineHeightMultiple = 1.22
+        p.firstLineHeadIndent = CodeBlockFragment.padX
+        p.headIndent = CodeBlockFragment.padX
+        // Leave room on the header row for the Copy button.
+        p.tailIndent = -(CodeBlockFragment.padX + (role.contains(.header) ? 56 : 0))
+        p.paragraphSpacing = role.contains(.bottom) ? CodeBlockFragment.padBottom + 4 : (role.contains(.header) ? 8 : 0)
+        p.paragraphSpacingBefore = role.contains(.top) ? CodeBlockFragment.padTop + 2 : 0
+        return p
+    }
+
+    private func paintFence(_ s: NSMutableAttributedString, _ f: Fence, in range: NSRange) {
+        let ns = s.string as NSString
+        let span = NSIntersectionRange(f.range, range)
+        // Paragraph by paragraph: each knows where it sits in the block.
+        var at = span.location
+        let lastPara = ns.paragraphRange(for: NSRange(location: max(f.open.location, f.end - 1), length: 0)).location
+        repeat {
+            let para = ns.paragraphRange(for: NSRange(location: at, length: 0))
+            guard para.length > 0 else { break }
+            var role: CodeRole = []
+            if para.location == f.open.location { role.insert([.top, .header]) }
+            if let c = f.close, para.location == c.location { role.insert([.bottom, .footer]) }
+            if f.close == nil && para.location == lastPara { role.insert(.bottom) }
+            let fenceLine = role.contains(.header) || role.contains(.footer)
+            s.setAttributes([.font: fenceLine ? monoSmall : mono, .foregroundColor: fenceLine ? tertiary : text,
+                             .paragraphStyle: codePara(role), .iterumCode: role.rawValue], range: para)
+            if role.contains(.header), !f.lang.isEmpty {
+                let line = ns.substring(with: para) as NSString
+                let r = line.range(of: f.lang, options: [.caseInsensitive])
+                if r.location != NSNotFound {
+                    s.addAttributes([.foregroundColor: secondary, .font: labelFont],
+                                    range: NSRange(location: para.location + r.location, length: r.length))
+                }
+            }
+            at = NSMaxRange(para)
+        } while at < NSMaxRange(span) && at < ns.length
+
+        guard let syntax = CodeSyntax.for(f.lang) else { return }
+        func colour(_ r: NSRange) {
+            syntax.paint(s, in: r, keyword: Folio.nsCodeKeyword, type: Folio.nsCodeType, string: Folio.nsCodeString,
+                         number: Folio.nsCodeNumber, comment: tertiary)
+        }
+        if f.code.length <= Highlighter.wholeBlockLimit {
+            // Tokenize the whole block, so a string or comment that spans lines is seen from its start;
+            // only the part inside this paint takes the colours.
+            if NSIntersectionRange(f.code, span).length > 0 {
+                if NSEqualRanges(NSIntersectionRange(f.code, span), f.code) { colour(f.code) }
+                else { colourClipped(s, syntax, block: f.code, clip: NSIntersectionRange(f.code, span)) }
+            }
+        } else {
+            // A huge block: line by line, the same way in every pass.
+            var at = NSIntersectionRange(f.code, span).location
+            let stop = NSMaxRange(NSIntersectionRange(f.code, span))
+            while at < stop {
+                let line = ns.lineRange(for: NSRange(location: at, length: 0))
+                colour(NSIntersectionRange(line, NSRange(location: at, length: stop - at)))
+                at = NSMaxRange(line)
+            }
+        }
+    }
+}
+
+/// Small, fast syntax colouring for fenced code: comments, strings, numbers, keywords and type names.
+/// Blocks without a language (or marked text/markdown/prompt) stay plain, since prose would light up.
+struct CodeSyntax {
+    let regex: NSRegularExpression
+    let keywords: Set<String>
+    let caseInsensitive: Bool
+    let types: Bool
+    /// The named groups this regex defines; asking a match for any other name raises.
+    var groups: Set<String> { Set(["c", "s", "n", "k", "w"].filter { regex.pattern.contains("(?<\($0)>") }) }
+
+    private static let cache = NSCache<NSString, Box>()
+    final class Box { let v: CodeSyntax; init(_ v: CodeSyntax) { self.v = v } }
+
+    static let plain: Set<String> = ["", "text", "txt", "plain", "plaintext", "markdown", "md", "prompt", "output", "log", "console"]
+    static let hashComments: Set<String> = ["python", "py", "ruby", "rb", "sh", "bash", "zsh", "shell", "fish", "yaml", "yml", "toml",
+                                            "r", "perl", "pl", "dockerfile", "docker", "makefile", "make", "ini", "conf", "nginx",
+                                            "elixir", "ex", "exs", "powershell", "ps1", "graphql", "gql", "nix", "julia", "jl", "coffee"]
+    static let dashComments: Set<String> = ["sql", "lua", "haskell", "hs", "elm", "ada", "postgres", "postgresql", "mysql", "sqlite"]
+    static let markup: Set<String> = ["html", "xml", "svg", "xhtml", "plist", "vue"]
+
+    static let commonKeywords: Set<String> = [
+        "func", "let", "var", "const", "if", "else", "elif", "for", "while", "do", "return", "import", "from", "export", "default",
+        "class", "struct", "enum", "interface", "type", "def", "fn", "pub", "mut", "impl", "trait", "use", "mod", "crate", "self", "Self",
+        "super", "this", "new", "delete", "async", "await", "try", "catch", "except", "finally", "throw", "throws", "rethrows", "raise",
+        "in", "of", "is", "as", "with", "lambda", "yield", "match", "case", "switch", "break", "continue", "pass", "guard", "defer",
+        "where", "extension", "protocol", "static", "private", "public", "protected", "internal", "fileprivate", "final", "override",
+        "package", "go", "chan", "true", "false", "nil", "null", "None", "True", "False", "undefined", "void", "echo", "fi", "then",
+        "esac", "done", "function", "local", "readonly", "and", "or", "not", "extends", "implements", "abstract", "virtual", "inline",
+        "namespace", "using", "template", "typename", "auto", "sizeof", "typeof", "instanceof", "module", "require", "include", "unsafe",
+        "dyn", "ref", "val", "fun", "companion", "sealed", "when", "init", "deinit", "inout", "some", "any", "lazy", "weak", "unowned",
+        "mutating", "typealias", "subscript", "operator", "goto", "volatile", "extern", "union", "typedef", "signed", "unsigned",
+        "int", "float", "double", "bool", "char", "long", "short", "string", "str", "byte", "uint", "usize", "isize", "i32", "i64",
+        "u8", "u32", "u64", "f32", "f64", "global", "nonlocal", "assert", "del", "print", "elseif", "end", "then", "unless", "until",
+        "begin", "rescue", "ensure", "yield", "loop", "move", "static", "export", "declare", "keyof", "readonly", "satisfies"]
+    static let sqlKeywords: Set<String> = [
+        "select", "from", "where", "join", "left", "right", "inner", "outer", "full", "cross", "on", "group", "by", "order", "having",
+        "limit", "offset", "insert", "into", "values", "update", "set", "delete", "create", "table", "index", "view", "drop", "alter",
+        "add", "primary", "key", "foreign", "references", "not", "null", "default", "and", "or", "as", "distinct", "union", "all",
+        "case", "when", "then", "else", "end", "with", "returning", "like", "in", "is", "between", "exists", "asc", "desc", "true",
+        "false", "count", "sum", "avg", "min", "max", "coalesce", "begin", "commit", "rollback", "unique", "constraint", "cascade"]
+    static let jsonKeywords: Set<String> = ["true", "false", "null"]
+
+    static func `for`(_ lang: String) -> CodeSyntax? {
+        if plain.contains(lang) { return nil }
+        if let hit = cache.object(forKey: lang as NSString) { return hit.v }
+        let comment: String
+        var strings = #""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"#
+        var keywords = commonKeywords, ci = false, types = true
+        if markup.contains(lang) {
+            comment = #"<!--[\s\S]*?-->"#
+            keywords = []; types = false
+            let tag = #"(?<k></?[A-Za-z][\w:.-]*|/?>)"#
+            let rx = try! NSRegularExpression(pattern: "(?<c>\(comment))|(?<s>\(strings))|\(tag)")
+            let v = CodeSyntax(regex: rx, keywords: [], caseInsensitive: false, types: false)
+            cache.setObject(Box(v), forKey: lang as NSString)
+            return v
+        } else if lang == "json" || lang == "jsonc" || lang == "json5" {
+            comment = #"//[^\n]*"#; keywords = jsonKeywords; types = false
+        } else if hashComments.contains(lang) {
+            comment = #"#[^\n]*"#
+            if ["python", "py"].contains(lang) { strings = #""{3}[\s\S]*?"{3}|'{3}[\s\S]*?'{3}|"# + strings }
+        } else if dashComments.contains(lang) {
+            comment = #"--[^\n]*|/\*[\s\S]*?\*/"#
+            if lang != "lua" && lang != "haskell" && lang != "hs" && lang != "elm" { keywords = sqlKeywords; ci = true; types = false }
+        } else if lang == "diff" || lang == "patch" {
+            let rx = try! NSRegularExpression(pattern: #"(?<s>^\+[^\n]*)|(?<n>^-[^\n]*)|(?<k>^@@[^\n]*)"#, options: [.anchorsMatchLines])
+            let v = CodeSyntax(regex: rx, keywords: [], caseInsensitive: false, types: false)
+            cache.setObject(Box(v), forKey: lang as NSString)
+            return v
+        } else {
+            comment = #"//[^\n]*|/\*[\s\S]*?\*/"#
+            strings += #"|`(?:\\.|[^`\\])*`"#
+        }
+        let number = #"\b(?:0[xX][0-9A-Fa-f_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)\b"#
+        let word = #"\b[A-Za-z_][A-Za-z0-9_]*\b"#
+        let rx = try! NSRegularExpression(pattern: "(?<c>\(comment))|(?<s>\(strings))|(?<n>\(number))|(?<w>\(word))")
+        let v = CodeSyntax(regex: rx, keywords: keywords, caseInsensitive: ci, types: types)
+        cache.setObject(Box(v), forKey: lang as NSString)
+        return v
+    }
+
+    func paint(_ s: NSMutableAttributedString, in range: NSRange, keyword: NSColor, type: NSColor, string: NSColor, number: NSColor,
+               comment: NSColor) {
+        let ns = s.string as NSString
+        let groups = self.groups
+        regex.enumerateMatches(in: s.string, options: [], range: range) { m, _, _ in
+            guard let m else { return }
+            func has(_ name: String) -> NSRange? {
+                guard groups.contains(name) else { return nil }
+                let r = m.range(withName: name); return r.location == NSNotFound ? nil : r
+            }
+            if let r = has("c") { s.addAttribute(.foregroundColor, value: comment, range: r) }
+            else if let r = has("s") { s.addAttribute(.foregroundColor, value: string, range: r) }
+            else if let r = has("n") { s.addAttribute(.foregroundColor, value: number, range: r) }
+            else if let r = has("k") { s.addAttribute(.foregroundColor, value: keyword, range: r) }
+            else if let r = has("w") {
+                let w = ns.substring(with: r)
+                if keywords.contains(caseInsensitive ? w.lowercased() : w) {
+                    s.addAttributes([.foregroundColor: keyword], range: r)
+                } else if types, let c = w.unicodeScalars.first, CharacterSet.uppercaseLetters.contains(c), w.count > 1 {
+                    s.addAttribute(.foregroundColor, value: type, range: r)
+                }
+            }
+        }
+    }
+
 }

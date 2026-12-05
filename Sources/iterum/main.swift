@@ -3,7 +3,7 @@ import IterumCore
 
 // iterum — the command-line half of Iterum. Same library as the app (SQLite, WAL).
 
-let version = "0.6.0"
+let version = "0.7.0"
 var args = Array(CommandLine.arguments.dropFirst())
 let isTTY = isatty(STDOUT_FILENO) == 1
 
