@@ -397,6 +397,17 @@ enum InteractCheck {
         tv.insertNewline(nil)
         check("Return on a closed fence is a newline", tv.string == "Intro line\n```swift\n\nlet a = 1\n```", tv.string.debugDescription)
         tv.undoManager?.undo()
+        // 2b. A new block typed above existing blocks still gets its own closing fence.
+        tv.string = "Intro\n\n```sql\nSELECT 1;\n```\n"
+        tv.setSelectedRange(NSRange(location: 6, length: 0))
+        tv.insertText("```swift", replacementRange: tv.selectedRange())
+        tv.insertNewline(nil)
+        check("Return closes a block typed above others", tv.string == "Intro\n```swift\n\n```\n```sql\nSELECT 1;\n```\n", tv.string.debugDescription)
+        tv.string = "Intro\n\n```\nplain\n```\n"
+        tv.setSelectedRange(NSRange(location: 6, length: 0))
+        tv.insertText("```js", replacementRange: tv.selectedRange())
+        tv.insertNewline(nil)
+        check("…also above a block with no language", tv.string == "Intro\n```js\n\n```\n```\nplain\n```\n", tv.string.debugDescription)
 
         DispatchQueue.main.async { MainActor.assumeIsolated {
             // 3. Code Block with a selection wraps the selected lines.

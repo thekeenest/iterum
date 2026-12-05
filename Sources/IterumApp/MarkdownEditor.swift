@@ -242,7 +242,7 @@ final class PromptTextView: NSTextView {
             let lineEnd = NSMaxRange(line) - (NSMaxRange(line) > line.location && ns.character(at: NSMaxRange(line) - 1) == 10 ? 1 : 0)
             if sel.location == lineEnd,
                let fence = Highlighter.findFences(ns).first(where: { $0.open.location == line.location }),
-               fence.close == nil {
+               PromptTextView.needsClosingFence(fence, in: ns, lineEnd: lineEnd) {
                 let indent = Highlighter.fenceIndent(ns.substring(with: line))
                 insertText("\n" + indent + "\n" + indent + "```", replacementRange: sel)
                 setSelectedRange(NSRange(location: sel.location + 1 + (indent as NSString).length, length: 0))
@@ -250,6 +250,20 @@ final class PromptTextView: NSTextView {
             }
         }
         super.insertNewline(sender)
+    }
+
+    /// Whether Return after this opening fence should add a closing one. Yes when nothing closes it; also
+    /// when the fence that would close it belongs to a complete block further down (read the text without
+    /// this line to see that), since a new block typed above existing ones pairs with their fences.
+    /// A stray closing fence with nothing else to pair with is taken as this block's own.
+    static func needsClosingFence(_ fence: Highlighter.Fence, in ns: NSString, lineEnd: Int) -> Bool {
+        guard let close = fence.close else { return true }
+        let content = NSRange(location: fence.open.location, length: lineEnd - fence.open.location)
+        let alt = ns.replacingCharacters(in: content, with: "") as NSString
+        let x = close.location - content.length
+        return Highlighter.findFences(alt).contains { f in
+            f.close != nil && f.open.location >= fence.open.location && (f.open.location == x || f.close?.location == x)
+        }
     }
 
     /// Format ▸ Code Block: wraps the selected lines in a fence, or starts an empty block.
