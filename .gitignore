@@ -4,9 +4,8 @@ dist/
 *.xcodeproj/xcuserdata/
 .DS_Store
 
-# Impeccable runtime and reference boards (kept local)
-.impeccable/build/
-.impeccable/mocks/
-.impeccable/questions/
-.impeccable/review/
-.impeccable/reference/
+# Working notes and design-tool state stay on this Mac; README.md is the only published doc
+/*.md
+!/README.md
+/docs/**/*.md
+.impeccable/
