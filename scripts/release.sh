@@ -145,6 +145,7 @@ BODY="$(mktemp)"
   echo "The \`iterum\` command line tool is inside the app: Settings ▸ Agents ▸ Install to ~/.local/bin."
   echo
   echo "SHA-256 \`$SHA\`"; } > "$BODY"
-gh release create "$TAG" "$DMG" --verify-tag --title "Iterum $VERSION" --notes-file "$BODY"
+cp "$DMG" dist/Iterum.dmg   # a stable name, for releases/latest/download/Iterum.dmg
+gh release create "$TAG" "$DMG" dist/Iterum.dmg --verify-tag --title "Iterum $VERSION" --notes-file "$BODY"
 rm -f "$BODY"
 echo; echo "✓ released: $(gh release view "$TAG" --json url -q .url)"

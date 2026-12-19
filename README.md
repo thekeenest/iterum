@@ -25,7 +25,7 @@ Write a prompt once. Run it again in any live session, with the right context fi
 
 <br/>
 
-*iterum*, Latin: **again**.
+*iterum*, Latin: **again**. Website: [thekeenest.github.io/iterum](https://thekeenest.github.io/iterum/)
 
 ## Write it once
 
@@ -102,7 +102,11 @@ cat spec.md | iterum add "Payments spec" --project Work
 
 ## Install
 
-Requires macOS 26, on Apple silicon or Intel, and the Command Line Tools (`xcode-select --install`).
+Requires macOS 26, on Apple silicon or Intel.
+
+**Download** [Iterum.dmg](https://github.com/thekeenest/iterum/releases/latest/download/Iterum.dmg), open it and drag Iterum to Applications. This build is not notarized yet, so macOS blocks the first launch: open **System Settings ▸ Privacy & Security** and click **Open Anyway**. The `iterum` command line tool is inside the app: Settings ▸ Agents ▸ Install to `~/.local/bin`.
+
+**Or build it** with the Command Line Tools (`xcode-select --install`):
 
 ```bash
 git clone https://github.com/thekeenest/iterum && cd iterum
