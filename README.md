@@ -25,7 +25,7 @@ Write a prompt once. Run it again in any live session, with the right context fi
 
 <br/>
 
-*iterum*, Latin: **again**. Website: [thekeenest.github.io/iterum](https://thekeenest.github.io/iterum/)
+*iterum*, Latin: **again**. Website: [useiterum.com](https://useiterum.com)
 
 ## Write it once
 
