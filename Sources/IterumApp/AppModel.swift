@@ -356,6 +356,7 @@ final class AppModel {
             current = nil; attachments = []; return
         }
         current = p
+        activate(project: p.projectID)
         copyStateWork?.cancel(); copyState = .ready; missingWarnedAt = nil
         attachments = (try? store.attachments(id)) ?? []
         fillValues = Prefs.lastValues(for: id)
@@ -458,9 +459,12 @@ final class AppModel {
 
     // MARK: Commands
 
-    /// Set by a column's "+" so the next new prompt lands in that project.
-    @ObservationIgnored private var nextProjectID: ID?
-    func scopeForNew(_ id: ID) { nextProjectID = id }
+    /// The project you are working in: the last one you opened in the sidebar, picked a prompt from, added
+    /// or moved a prompt to. New Prompt (⌘N) always lands here, and the sidebar marks it.
+    var activeProjectID: ID? = (UserDefaults.standard.object(forKey: "activeProject") as? NSNumber)?.int64Value {
+        didSet { if oldValue != activeProjectID { UserDefaults.standard.set(activeProjectID.map { NSNumber(value: $0) }, forKey: "activeProject") } }
+    }
+    func activate(project id: ID) { if activeProjectID != id { activeProjectID = id } }
 
     var scopeTitle: String {
         switch scope {
@@ -474,28 +478,36 @@ final class AppModel {
         }
     }
 
+    /// Where a new prompt goes. Reading it never changes anything.
     var targetProjectID: ID {
-        if let n = nextProjectID { nextProjectID = nil; return n }
-        switch scope {
-        case .project(let id): return id
-        case .space(let sid): if let p = projects.first(where: { $0.spaceID == sid }) { return p.id }
-        default: break
-        }
-        if let c = current { return c.projectID }
+        if case .project(let id) = scope, project(id) != nil { return id }
+        if let a = activeProjectID, project(a) != nil { return a }
+        if case .space(let sid) = scope, let p = projects.first(where: { $0.spaceID == sid }) { return p.id }
+        if let c = current, project(c.projectID) != nil { return c.projectID }
         return (try? store.ensureInbox().id) ?? projects.first?.id ?? 1
     }
 
-    func newPrompt(body: String = "", title: String = "Untitled prompt") {
+    /// "Research › Career": a project with its space, as menus and notes name it.
+    func placeName(_ projectID: ID) -> String {
+        guard let p = project(projectID) else { return "Inbox" }
+        return space(p.spaceID).map { "\($0.name) › \(p.name)" } ?? p.name
+    }
+
+    /// A new, untitled prompt in `projectID` (or the project you are working in), opened with its title ready to type.
+    func newPrompt(in projectID: ID? = nil, body: String = "", title: String = "Untitled prompt") {
         flushSave()
-        guard let p = try? store.createPrompt(projectID: targetProjectID, title: title, body: body) else { return }
-        if scope == .trash || scope == .pinned || scope == .recent || scope == .templates { scope = .all }
-        if case .project(let id) = scope, id != p.projectID { scope = .all }
+        let target = projectID.flatMap { project($0) != nil ? $0 : nil } ?? targetProjectID
+        guard let p = try? store.createPrompt(projectID: target, title: title, body: body) else { return }
+        if scope != .all { scope = .all }
         query = ""
+        activeProjectID = p.projectID
+        if let sid = project(p.projectID)?.spaceID { foldedSpaces.remove(sid) }
+        openProjects.insert(p.projectID)
+        reloadStructure()
         reloadList()
         selectedID = p.id
-        openProjects.insert(p.projectID)
         focusTitle = true
-        reloadStructure()
+        show("New prompt in \(placeName(p.projectID))")
     }
 
     func duplicate(_ id: ID) {
@@ -535,11 +547,29 @@ final class AppModel {
 
     func emptyTrash() { try? store.emptyTrash(); reloadList(); selectedID = nil }
 
-    func move(_ id: ID, to projectID: ID) {
-        try? store.move(id, toProject: projectID)
-        if current?.id == id { current?.projectID = projectID }
+    func move(_ id: ID, to projectID: ID) { move([id], to: projectID) }
+
+    /// Moves prompts (from a menu or a drag) and shows them where they landed.
+    func move(_ ids: [ID], to projectID: ID) {
+        guard project(projectID) != nil else { return }
+        let moving = ids.filter { (try? store.prompt($0))?.projectID != projectID }
+        guard !moving.isEmpty else { return }
+        for id in moving { try? store.move(id, toProject: projectID) }
+        if let c = current, moving.contains(c.id) { current?.projectID = projectID; activeProjectID = projectID }
+        if let sid = project(projectID)?.spaceID { foldedSpaces.remove(sid) }
+        openProjects.insert(projectID)
         reloadList(); reloadStructure()
-        show("Moved to \(project(projectID)?.name ?? "project")")
+        let what = moving.count == 1 ? ((try? store.prompt(moving[0]))?.title ?? "Prompt") : "\(moving.count) prompts"
+        show("Moved \(what.isEmpty ? "Untitled prompt" : what) to \(placeName(projectID))")
+    }
+
+    /// Moves a project into another space (a drag onto the space, or Move to Space).
+    func move(project id: ID, toSpace spaceID: ID) {
+        guard var p = project(id), p.spaceID != spaceID, space(spaceID) != nil else { return }
+        p.spaceID = spaceID
+        save(p)
+        foldedSpaces.remove(spaceID)
+        show("Moved \(p.name) to \(space(spaceID)?.name ?? "space")")
     }
 
     func setColor(_ id: ID, _ hex: String) {
@@ -578,19 +608,36 @@ final class AppModel {
 
     // MARK: Attachments
 
-    func attach(files: [URL]) {
-        guard let id = current?.id else { return }
-        for f in files { _ = try? store.addFile(id, from: f) }
+    /// Copies files into the library for the open prompt and returns the references to put in its text.
+    @discardableResult
+    func attach(files: [URL]) -> [String] {
+        guard let id = current?.id else { return [] }
+        let added = files.compactMap { try? store.addFile(id, from: $0) }
         attachments = (try? store.attachments(id)) ?? []
-        show("Attached \(files.count) file\(files.count == 1 ? "" : "s")")
+        return added.map(InlineAttachments.token(for:))
     }
 
-    func attach(imageData: Data, ext: String) {
-        guard let id = current?.id else { return }
-        _ = try? store.addImageData(id, data: imageData, ext: ext)
+    @discardableResult
+    func attach(imageData: Data, ext: String) -> String? {
+        guard let id = current?.id, let a = try? store.addImageData(id, data: imageData, ext: ext) else { return nil }
         attachments = (try? store.attachments(id)) ?? []
-        show("Image attached")
+        return InlineAttachments.token(for: a)
     }
+
+    /// Add Files… beside the page: the files go into the text at the caret.
+    func attachAndInsert(files: [URL]) {
+        guard let id = current?.id else { return }
+        let tokens = attach(files: files)
+        NotificationCenter.default.post(name: .iterumInsertAttachments, object: id, userInfo: ["tokens": tokens])
+    }
+
+    /// The file behind a reference in the open prompt (or, for an included prompt's, anywhere in the library).
+    func attachmentPath(_ name: String) -> String? {
+        attachments.first { $0.kind != .link && $0.name == name }?.value ?? store.attachmentPath(named: name)
+    }
+
+    /// Quick Look for a file or image clicked in the text.
+    var previewURL: URL?
 
     func attach(link: String) {
         guard let id = current?.id, !link.isEmpty else { return }
@@ -614,6 +661,7 @@ final class AppModel {
         foldedSpaces.remove(s.id)
         if let p {
             openProjects.insert(p.id)
+            activeProjectID = p.id
             renaming = .project(p.id)
         }
     }
@@ -623,6 +671,7 @@ final class AppModel {
         reloadStructure()
         foldedSpaces.remove(spaceID)
         openProjects.insert(p.id)
+        activeProjectID = p.id
     }
 
     func save(_ s: Space) { try? store.updateSpace(s); reloadStructure() }

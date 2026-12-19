@@ -13,8 +13,13 @@ struct MarkdownEditor: NSViewRepresentable {
     var inset: CGFloat
     var measure: CGFloat
     var onChange: (String) -> Void
-    var onPasteImage: (Data, String) -> Void
-    var onDropFiles: ([URL]) -> Void
+    /// Stores pasted image data as an attachment and returns the reference to put in the text.
+    var onPasteImage: (Data, String) -> String?
+    /// Copies dropped or pasted files into the library and returns their references.
+    var onDropFiles: ([URL]) -> [String]
+    /// The file behind a reference's name, for previews and Quick Look.
+    var resolveAttachment: (String) -> String? = { _ in nil }
+    var onOpenAttachment: (String) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -56,7 +61,7 @@ struct MarkdownEditor: NSViewRepresentable {
 
         let c = context.coordinator
         c.textView = tv
-        c.highlighter = Highlighter(font: font, size: fontSize)
+        c.highlighter = c.makeHighlighter(font: font, size: fontSize)
         tv.typingAttributes = c.highlighter.base
         tv.textLayoutManager?.delegate = c
         tv.string = initialText
@@ -78,7 +83,7 @@ struct MarkdownEditor: NSViewRepresentable {
             tv.measure = measure; tv.leftInset = inset; tv.relayoutMeasure()
         }
         if c.highlighter.needsRebuild(font: font, size: fontSize) {
-            c.highlighter = Highlighter(font: font, size: fontSize)
+            c.highlighter = c.makeHighlighter(font: font, size: fontSize)
             tv.typingAttributes = c.highlighter.base
             c.highlighter.fullPass(tv.textStorage!)
         }
@@ -93,7 +98,26 @@ struct MarkdownEditor: NSViewRepresentable {
         private var pendingDelta = 0
         private var flushScheduled = false
 
-        init(_ parent: MarkdownEditor) { self.parent = parent }
+        init(_ parent: MarkdownEditor) {
+            self.parent = parent
+            super.init()
+            NotificationCenter.default.addObserver(forName: .iterumInsertAttachments, object: nil, queue: .main) { [weak self] n in
+                guard let tokens = n.userInfo?["tokens"] as? [String], let id = n.object as? ID else { return }
+                MainActor.assumeIsolated {
+                    guard let self, self.parent.promptID == id, let tv = self.textView else { return }
+                    tv.window?.makeFirstResponder(tv)
+                    tv.insertAttachmentTokens(tokens)
+                }
+            }
+        }
+
+        func makeHighlighter(font: EditorFont, size: CGFloat) -> Highlighter {
+            let h = Highlighter(font: font, size: size)
+            h.attachmentImageSize = { [weak self] name in
+                self?.parent.resolveAttachment(name).flatMap(AttachmentLayout.imageSize)
+            }
+            return h
+        }
 
         func textDidChange(_ notification: Notification) {
             guard let tv = textView else { return }
@@ -106,8 +130,38 @@ struct MarkdownEditor: NSViewRepresentable {
         /// paragraph's real style: inside a code block or heading the line height flipped on every key and
         /// the text below trembled. New text takes the style already at the caret instead.
         func textView(_ tv: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+            // A file or image reference is one piece: an edit that cuts into it takes all of it.
+            if let p = tv as? PromptTextView, !p.hasMarkedText() {
+                var wide = p.widenToAttachments(range)
+                // Deleting a whole reference between two spaces takes one of them too.
+                if wide != range, (replacementString ?? "").isEmpty, wide.location > 0, NSMaxRange(wide) < (p.string as NSString).length {
+                    let ns = p.string as NSString
+                    if ns.character(at: wide.location - 1) == 32 && ns.character(at: NSMaxRange(wide)) == 32 { wide.length += 1 }
+                }
+                if wide != range {
+                    p.breakUndoCoalescing()
+                    p.insertText(replacementString ?? "", replacementRange: wide)
+                    p.breakUndoCoalescing()
+                    return false
+                }
+            }
             matchTypingAttributes(tv, at: range.location)
             return true
+        }
+
+        /// The caret steps over a reference instead of into its hidden markup.
+        func textView(_ tv: NSTextView, willChangeSelectionFromCharacterRange old: NSRange,
+                      toCharacterRange new: NSRange) -> NSRange {
+            guard let p = tv as? PromptTextView else { return new }
+            if new.length == 0, let t = p.attachmentToken(around: new.location) {
+                let forward = new.location > old.location
+                let backward = new.location < old.location && old.length == 0
+                let loc = forward && !backward ? NSMaxRange(t)
+                    : backward ? t.location
+                    : (new.location - t.location < NSMaxRange(t) - new.location ? t.location : NSMaxRange(t))
+                return NSRange(location: loc, length: 0)
+            }
+            return new.length > 0 ? p.widenToAttachments(new) : new
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -175,12 +229,28 @@ struct MarkdownEditor: NSViewRepresentable {
 }
 
 final class PromptTextView: NSTextView {
+    /// When a newline makes the view taller, SwiftUI's layout pass can resize it in the middle of TextKit's
+    /// viewport layout, which then comes out empty: nothing laid out, so the caret was hidden and code
+    /// panels vanished until the next key. Lay the viewport out again once the size has settled.
+    override func layout() {
+        super.layout()
+        if let tlm = textLayoutManager, let tcm = tlm.textContentManager, !tcm.documentRange.isEmpty {
+            let vc = tlm.textViewportLayoutController
+            if vc.viewportRange?.isEmpty ?? true {
+                vc.layoutViewport()
+                needsDisplay = true
+                updateInsertionPointStateAndRestartTimer(true)
+            }
+        }
+    }
     weak var coordinator: MarkdownEditor.Coordinator?
     /// The text sits at a book measure, left-aligned to the page's inset, not stretched across the window.
     var leftInset: CGFloat = 44
     var measure: CGFloat = 660
     /// The code block whose Copy button was just used (its opening line's offset), shown as "Copied".
     var copiedBlock: Int?
+    /// Chips and image previews drawn last, for clicks.
+    var attachmentHits: [AttachmentHit] = []
 
     override var textContainerOrigin: NSPoint {
         NSPoint(x: leftInset, y: textContainerInset.height)
@@ -198,28 +268,46 @@ final class PromptTextView: NSTextView {
         }
     }
 
+    /// Files and images go into the text where you paste them (as references to copies in the library);
+    /// everything else pastes as plain text.
     override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
-        // Files (e.g. screenshots dragged from Finder and copied) → attachments.
         if pb.types?.contains(.fileURL) == true,
            let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            coordinator?.parent.onDropFiles(urls)
+            insertAttachmentTokens(coordinator?.parent.onDropFiles(urls) ?? [])
             return
         }
-        // Raw image data (⌃⇧⌘4 screenshot to clipboard) → image attachment.
-        if pb.string(forType: .string) == nil {
-            if let png = pb.data(forType: .png) { coordinator?.parent.onPasteImage(png, "png"); return }
-            if let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
-                coordinator?.parent.onPasteImage(png, "png"); return
-            }
+        // Image data (a screenshot to the clipboard, Copy Image in a browser or Preview). A browser adds the
+        // image's address as text; a lone URL beside the picture still means the picture.
+        let str = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let textIsJustAddress = str.map { !$0.contains(" ") && !$0.contains("\n") && ($0.hasPrefix("http") || $0.hasPrefix("file:")) } ?? true
+        if textIsJustAddress, let png = PromptTextView.pngData(from: pb) {
+            if let token = coordinator?.parent.onPasteImage(png, "png") { insertAttachmentTokens([token]) }
+            return
         }
         pasteAsPlainText(sender)
     }
 
+    static func pngData(from pb: NSPasteboard) -> Data? {
+        if let png = pb.data(forType: .png) { return png }
+        for t in [NSPasteboard.PasteboardType.tiff, .init("public.jpeg"), .init("public.heic")] {
+            if let d = pb.data(forType: t), let rep = NSBitmapImageRep(data: d) { return rep.representation(using: .png, properties: [:]) }
+        }
+        return nil
+    }
+
+    /// Files dropped on the page land where they are dropped.
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let pb = sender.draggingPasteboard
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            coordinator?.parent.onDropFiles(urls)
+            let at = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+            if at != NSNotFound { setSelectedRange(NSRange(location: widenToAttachments(NSRange(location: at, length: 0)).location, length: 0)) }
+            window?.makeFirstResponder(self)
+            insertAttachmentTokens(coordinator?.parent.onDropFiles(urls) ?? [])
+            return true
+        }
+        if !pb.canReadObject(forClasses: [NSString.self], options: nil), let png = PromptTextView.pngData(from: pb) {
+            if let token = coordinator?.parent.onPasteImage(png, "png") { insertAttachmentTokens([token]) }
             return true
         }
         return super.performDragOperation(sender)
@@ -292,6 +380,7 @@ final class PromptTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         drawCodePanels(in: dirtyRect)
+        drawAttachments(in: dirtyRect)
     }
 
     /// One outlined panel per code block, from the fragments TextKit 2 has laid out in the viewport.
@@ -351,6 +440,10 @@ final class PromptTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if let name = attachmentHit(at: event) {
+            coordinator?.parent.onOpenAttachment(name)
+            return
+        }
         if let (f, local) = codeFragment(at: event), f.copyButtonRect.insetBy(dx: -6, dy: -4).contains(local),
            let tlm = textLayoutManager, let tcm = tlm.textContentManager {
             let offset = tcm.offset(from: tcm.documentRange.location, to: f.rangeInElement.location)
@@ -372,6 +465,7 @@ final class PromptTextView: NSTextView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
+        if attachmentHit(at: event) != nil { NSCursor.pointingHand.set(); return }
         if let (f, local) = codeFragment(at: event), f.copyButtonRect.insetBy(dx: -6, dy: -4).contains(local) {
             NSCursor.pointingHand.set()
         }
@@ -408,8 +502,11 @@ final class CodeBlockFragment: NSTextLayoutFragment {
 
     /// The panel's top and bottom edges in container coordinates, for the first and last rows.
     var panelTop: CGFloat { layoutFragmentFrame.minY + (textLineFragments.first?.typographicBounds.minY ?? 0) - Self.padTop }
+    /// The last row ends at the last line that holds text: when the block closes the document, TextKit adds
+    /// an empty line after its trailing newline to this fragment, and that line is outside the block.
     var panelBottom: CGFloat {
-        layoutFragmentFrame.minY + (textLineFragments.last?.typographicBounds.maxY ?? layoutFragmentFrame.height) + Self.padBottom
+        let line = textLineFragments.last(where: { $0.characterRange.length > 0 }) ?? textLineFragments.last
+        return layoutFragmentFrame.minY + (line?.typographicBounds.maxY ?? layoutFragmentFrame.height) + Self.padBottom
     }
     /// Bottom of the header row (where its divider sits), in container coordinates.
     var headerDivider: CGFloat {
@@ -454,6 +551,10 @@ final class Highlighter {
     private let rubric = Folio.nsRubric
     private let codeBG = Folio.nsWash
     private(set) var fences: [Fence] = []
+    /// Pixel size of an attached image by its file name (set by the editor), for the preview under its line.
+    var attachmentImageSize: (String) -> CGSize? = { _ in nil }
+    private let chipFont: NSFont
+    private static let hiddenFont = NSFont.systemFont(ofSize: 0.01)
 
     private static let rx: (String) -> NSRegularExpression = { try! NSRegularExpression(pattern: $0, options: [.anchorsMatchLines]) }
     private static let heading = rx(#"^(#{1,6})[ \t]+.*$"#)
@@ -477,6 +578,7 @@ final class Highlighter {
         monoStrong = .monospacedSystemFont(ofSize: size * 0.84, weight: .semibold)
         monoSmall = .monospacedSystemFont(ofSize: size * 0.72, weight: .regular)
         labelFont = .systemFont(ofSize: size * 0.74, weight: .medium)
+        chipFont = .systemFont(ofSize: size * 0.8, weight: .medium)
         let para = NSMutableParagraphStyle()
         para.lineHeightMultiple = font == .mono ? 1.3 : Folio.style.lineHeight
         para.paragraphSpacing = size * 0.45
@@ -694,6 +796,8 @@ final class Highlighter {
             paintFence(s, f, in: range)
         }
 
+        paintAttachments(s, in: range)
+
         // Template placeholders — painted last so they win.
         let localStart = range.location
         let local = ns.substring(with: range)
@@ -746,6 +850,32 @@ final class Highlighter {
     static let wholeBlockLimit = 16_000
 
     /// Colours the tokens of `block` that fall inside `clip`, tokenizing from the block's start.
+    /// A file or image reference shows as a chip with its name; its markup is still in the text but takes no
+    /// room. An image alone on its line leaves room under the line for its picture (drawn by the text view).
+    private func paintAttachments(_ s: NSMutableAttributedString, in range: NSRange) {
+        let ns = s.string as NSString
+        for ref in InlineAttachments.refs(in: s.string, range: range) where !ref.label.isEmpty {
+            if fences.contains(where: { NSLocationInRange(ref.range.location, $0.range) }) { continue }
+            let r = ref.range
+            s.addAttributes([.font: Highlighter.hiddenFont, .foregroundColor: NSColor.clear], range: r)
+            s.removeAttribute(.underlineStyle, range: r)
+            s.removeAttribute(.backgroundColor, range: r)
+            let labelStart = r.location + (ref.isImage ? 2 : 1)
+            let label = NSRange(location: labelStart, length: (ref.label as NSString).length)
+            s.addAttributes([.font: chipFont, .foregroundColor: text, .iterumAttachment: ref.name], range: label)
+            s.addAttribute(.kern, value: (chipFont.pointSize * 1.45).rounded() + 4, range: NSRange(location: labelStart - 1, length: 1))
+            s.addAttribute(.kern, value: 7, range: NSRange(location: NSMaxRange(label) - 1, length: 1))
+            guard ref.isImage, let px = attachmentImageSize(ref.name) else { continue }
+            let para = ns.paragraphRange(for: r)
+            let line = ns.substring(with: para).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (line as NSString).length == r.length else { continue }
+            let style = ((s.attribute(.paragraphStyle, at: r.location, effectiveRange: nil) as? NSParagraphStyle) ?? NSParagraphStyle())
+                .mutableCopy() as! NSMutableParagraphStyle
+            style.paragraphSpacing = AttachmentLayout.previewSize(px).height + AttachmentLayout.previewGap * 2
+            s.addAttribute(.paragraphStyle, value: style, range: NSIntersectionRange(para, NSRange(location: 0, length: s.length)))
+        }
+    }
+
     private func colourClipped(_ s: NSMutableAttributedString, _ syntax: CodeSyntax, block: NSRange, clip: NSRange) {
         let scratch = NSMutableAttributedString(string: (s.string as NSString).substring(with: block))
         syntax.paint(scratch, in: NSRange(location: 0, length: scratch.length), keyword: Folio.nsCodeKeyword, type: Folio.nsCodeType,

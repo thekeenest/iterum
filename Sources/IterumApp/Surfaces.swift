@@ -109,18 +109,31 @@ struct IconButtonStyle: ButtonStyle {
     }
 }
 
-/// "+ New Prompt": always visible, but secondary. Copy is the one filled button.
+/// "+ New Prompt": always visible, but secondary. Copy is the one filled button. It adds to the project
+/// you are working in (marked in the sidebar, named in the tooltip); the chevron picks another one.
 struct NewPromptButton: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Button { model.newPrompt() } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(Folio.rubric)
-                Text("New Prompt")
+        let target = model.targetProjectID
+        HStack(spacing: 2) {
+            Button { model.newPrompt() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(Folio.rubric)
+                    Text("New Prompt")
+                }
             }
+            .buttonStyle(GhostButtonStyle(height: 28))
+            .help("New prompt in \(model.placeName(target)) (⌘N)")
+            Menu {
+                Text("New prompt in…")
+                ProjectChoices(current: target) { model.newPrompt(in: $0) }
+            } label: {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(IconButtonStyle(size: 22)).fixedSize()
+            .help("New prompt in another project")
+            .accessibilityLabel("New prompt in another project")
         }
-        .buttonStyle(GhostButtonStyle(height: 28))
-        .help("New prompt (⌘N)")
     }
 }
 

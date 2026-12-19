@@ -31,11 +31,14 @@ struct PageEditor: View {
                 measure: measure,
                 onChange: { model.bodyDidChange(prompt.id, $0) },
                 onPasteImage: { data, ext in model.attach(imageData: data, ext: ext) },
-                onDropFiles: { model.attach(files: $0) }
+                onDropFiles: { model.attach(files: $0) },
+                resolveAttachment: { model.attachmentPath($0) },
+                onOpenAttachment: { name in model.attachmentPath(name).map { model.previewURL = URL(fileURLWithPath: $0) } }
             )
             .id(prompt.id)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .quickLookPreview(Binding(get: { model.previewURL }, set: { model.previewURL = $0 }))
     }
 
     private var measure: CGFloat { CGFloat(editorSize) * (editorFont == .mono ? 50 : 44) }
@@ -217,10 +220,11 @@ struct FilesSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if attachments.isEmpty {
-                Text("Drop or paste files onto the page.")
+                Text("Paste or drop images and files onto the page, where you want them in the text.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Folio.slate)
-                    .help("Their paths are added when you copy the prompt, which is what Claude Code and Codex read.")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help("Copy and Run replace each one with its file's path, which Claude Code, Codex and other agents open.")
             } else {
                 ForEach(attachments) { a in
                     AttachmentRow(attachment: a)
@@ -261,7 +265,7 @@ struct FilesSection: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
             if case .success(let urls) = r {
                 let granted = urls.filter { $0.startAccessingSecurityScopedResource() || true }
-                model.attach(files: granted)
+                model.attachAndInsert(files: granted)
             }
         }
     }

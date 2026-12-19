@@ -91,6 +91,23 @@ public final class Store: @unchecked Sendable {
         if version < 2 {
             try db.exec("CREATE INDEX IF NOT EXISTS prompts_slug ON prompts(slug); PRAGMA user_version = 2;")
         }
+        if version < 3 {
+            // Files used to be listed beside the page and appended on copy. They now sit in the text, so
+            // put each existing one at the end of its prompt, where copying already put its path.
+            let rows = try db.query("SELECT a.prompt_id, a.kind, a.name, a.value, p.body FROM attachments a JOIN prompts p ON p.id = a.prompt_id WHERE a.kind != 'link' ORDER BY a.id") {
+                ($0.int(0), $0.text(1), $0.text(2), $0.text(3), $0.text(4))
+            }
+            var bodies: [ID: String] = [:]
+            for (pid, kind, name, value, body) in rows {
+                var b = bodies[pid] ?? body
+                if InlineAttachments.refs(in: b).contains(where: { $0.name == name }) { continue }
+                let a = Attachment(id: 0, promptID: pid, kind: Attachment.Kind(rawValue: kind) ?? .file, name: name, value: value, createdAt: Date())
+                b += (b.hasSuffix("\n\n") || b.isEmpty ? "" : b.hasSuffix("\n") ? "\n" : "\n\n") + InlineAttachments.token(for: a) + "\n"
+                bodies[pid] = b
+            }
+            for (pid, b) in bodies { try db.run("UPDATE prompts SET body=? WHERE id=?", [.text(b), .int(pid)]) }
+            try db.exec("PRAGMA user_version = 3;")
+        }
     }
 
     private var now: Double { Date().timeIntervalSince1970 }
@@ -320,7 +337,10 @@ public final class Store: @unchecked Sendable {
     public func duplicate(_ id: ID) throws -> Prompt? {
         guard let p = try prompt(id) else { return nil }
         let copy = try createPrompt(projectID: p.projectID, title: p.title + " copy", body: p.body, color: p.color, tags: p.tags)
-        for a in try attachments(id) where a.kind == .link { try addLink(copy.id, url: a.value, name: a.name) }
+        for a in try attachments(id) {
+            if a.kind == .link { try addLink(copy.id, url: a.value, name: a.name) }
+            else { _ = try? addFile(copy.id, from: URL(fileURLWithPath: a.value)) }   // same names: the text's references still match
+        }
         return copy
     }
 
@@ -376,8 +396,12 @@ public final class Store: @unchecked Sendable {
     public func addImageData(_ promptID: ID, data: Data, ext: String = "png") throws -> Attachment {
         let dir = attachmentsDir.appendingPathComponent("\(promptID)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
-        let name = "image-\(f.string(from: Date()))-\(Int.random(in: 100...999)).\(ext)"
+        // image-1.png, image-2.png…: short, because the name is what the page shows.
+        var n = 1, name = "image-1.\(ext)"
+        let taken = Set(((try? attachments(promptID)) ?? []).map(\.name))
+        while taken.contains(name) || FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path) {
+            n += 1; name = "image-\(n).\(ext)"
+        }
         let dest = dir.appendingPathComponent(name)
         try data.write(to: dest)
         return try insertAttachment(promptID, kind: .image, name: name, value: dest.path)
@@ -420,17 +444,26 @@ public final class Store: @unchecked Sendable {
         Template.variables(in: p.body, resolve: { [weak self] in (try? self?.prompt(named: $0))??.body })
     }
 
-    /// The text that goes to an agent: rendered body + attachment references agents understand
-    /// (Claude Code and Codex both accept absolute image/file paths and URLs inline).
+    /// The text that goes to an agent: blanks filled, includes expanded, and each file in the text replaced
+    /// by its absolute path (Claude Code and Codex open image and file paths given inline). Links added beside
+    /// the page follow at the end. Without attachments (`includeAttachments: false`), files read as their names.
     public func payload(_ p: Prompt, values: [String: String], includeAttachments: Bool = true,
                         clipboard: @escaping () -> String = { "" }, folder: String? = nil) -> String {
         var text = render(p, values: values, clipboard: clipboard, folder: folder)
-        guard includeAttachments, let atts = try? attachments(p.id), !atts.isEmpty else { return text }
-        let refs = atts.map { a -> String in
-            a.kind == .link ? a.value : (a.value.contains(" ") ? "\"\(a.value)\"" : a.value)
+        let own = (try? attachments(p.id)) ?? []
+        text = InlineAttachments.expand(text) { ref in
+            guard includeAttachments else { return ref.label.isEmpty ? ref.name : ref.label }
+            let path = own.first { $0.kind != .link && $0.name == ref.name }?.value ?? attachmentPath(named: ref.name)
+            return path.map(InlineAttachments.shellPath)
         }
-        text += "\n\n" + refs.joined(separator: "\n")
+        let links = own.filter { $0.kind == .link }.map(\.value)
+        if includeAttachments, !links.isEmpty { text += "\n\n" + links.joined(separator: "\n") }
         return text
+    }
+
+    /// A file referenced from an included prompt: the newest attachment with that name anywhere in the library.
+    public func attachmentPath(named name: String) -> String? {
+        (try? db.query("SELECT value FROM attachments WHERE name=? AND kind != 'link' ORDER BY id DESC LIMIT 1", [.text(name)]) { $0.text(0) })?.first
     }
 
     // MARK: Stats

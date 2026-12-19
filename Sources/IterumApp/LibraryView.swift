@@ -191,6 +191,10 @@ extension SectionLabel where Trailing == EmptyView {
 struct SidebarRowChrome: ViewModifier {
     var selected: Bool
     var indent: CGFloat = 0
+    /// The project you are working in: new prompts land here.
+    var marked: Bool = false
+    /// A drag is over this row and dropping would land here.
+    var targeted: Bool = false
     @State private var hovering = false
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Folio.rowRadius, style: .continuous)
@@ -198,7 +202,9 @@ struct SidebarRowChrome: ViewModifier {
             .padding(.leading, 10 + indent)
             .padding(.trailing, 10)
             .frame(height: 28)
-            .background(shape.fill(selected ? Folio.ink.opacity(0.1) : hovering ? Folio.wash : .clear))
+            .background(shape.fill(targeted ? Folio.rubric.opacity(0.16) : selected ? Folio.ink.opacity(0.1)
+                                   : hovering ? Folio.wash : marked ? Folio.ink.opacity(0.055) : .clear))
+            .overlay(shape.strokeBorder(targeted ? Folio.rubric.opacity(0.7) : .clear, lineWidth: 1))
             .contentShape(shape)
             .onHover { hovering = $0 }
     }
@@ -232,6 +238,20 @@ struct SpaceGroup: View {
     @Environment(AppModel.self) private var model
     let space: Space
     @State private var hovering = false
+    @State private var targeted = false
+
+    /// Projects dropped on a space move into it; prompts go to the project you are working in if it is in
+    /// this space, else the space's first project.
+    private func drop(_ refs: [LibraryItemRef], projects: [Project]) -> Bool {
+        var done = false
+        for r in refs where r.kind == .project { model.move(project: r.id, toSpace: space.id); done = true }
+        let prompts = refs.filter { $0.kind == .prompt }.map(\.id)
+        if !prompts.isEmpty {
+            let here = projects.first { $0.id == model.activeProjectID } ?? projects.first
+            if let here { model.move(prompts, to: here.id); done = true }
+        }
+        return done
+    }
 
     var body: some View {
         let folded = model.foldedSpaces.contains(space.id)
@@ -276,9 +296,11 @@ struct SpaceGroup: View {
                 }
             }
             .padding(.leading, -4)
-            .modifier(SidebarRowChrome(selected: false))
+            .modifier(SidebarRowChrome(selected: false, targeted: targeted))
             .onTapGesture(count: 2) { model.renaming = .space(space.id) }
             .onTapGesture { model.toggleFold(space: space.id) }
+            .dropDestination(for: LibraryItemRef.self) { refs, _ in drop(refs, projects: projects) } isTargeted: { targeted = $0 }
+            .modifier(SpringOpen(targeted: targeted, isOpen: !folded) { model.toggleFold(space: space.id) })
             .contextMenu { SpaceMenu(space: space) }
             .help("Double-click to rename. Right-click for more.")
             .accessibilityAddTraits(.isButton)
@@ -308,8 +330,9 @@ struct SpaceMenu: View {
     }
 }
 
-/// A project: its color key, name and count. Click to unfold its prompts. Hover offers a new
-/// prompt here; double-click renames; drop prompts on it to move them.
+/// A project: its color key, name and count. Click to open it (and work in it: new prompts land here).
+/// Hover offers a new prompt here; double-click renames. Drag it onto a space to move it there; drop
+/// prompts on it to move them in.
 struct ProjectRow: View {
     @Environment(AppModel.self) private var model
     let project: Project
@@ -339,31 +362,27 @@ struct ProjectRow: View {
                     } else {
                         Text(project.name).font(.system(size: 13)).foregroundStyle(Folio.ink).lineLimit(1)
                     }
-                    Spacer(minLength: 6)
-                    if hovering && model.renaming != .project(project.id) {
-                        Button { model.scopeForNew(project.id); model.newPrompt() } label: {
-                            Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
-                        }
-                        .buttonStyle(IconButtonStyle(size: 20))
-                        .help("New prompt in \(project.name)")
-                        .accessibilityLabel("New prompt in \(project.name)")
-                    } else {
-                        let n = model.filtering ? prompts.count : count
-                        if n > 0 { Text(n.formatted()).font(.system(size: 11).monospacedDigit()).foregroundStyle(Folio.slate) }
-                    }
+                    Spacer(minLength: 30)
                 }
-                .modifier(SidebarRowChrome(selected: false, indent: 14))
-                .overlay(RoundedRectangle(cornerRadius: Folio.rowRadius, style: .continuous)
-                    .strokeBorder(targeted ? Folio.rubric : .clear, lineWidth: 1.5))
+                .modifier(SidebarRowChrome(selected: false, indent: 14,
+                                           marked: model.activeProjectID == project.id && model.scope != .trash,
+                                           targeted: targeted))
                 .onHover { hovering = $0 }
                 .onTapGesture(count: 2) { model.renaming = .project(project.id) }
-                .onTapGesture { model.toggleOpen(project: project.id) }
-                .dropDestination(for: String.self) { items, _ in
-                    for s in items { if let id = ID(s) { model.move(id, to: project.id) } }
+                .onTapGesture { model.activate(project: project.id); model.toggleOpen(project: project.id) }
+                // The count and the hover "+" sit above the row's click area, so a click on "+" is never
+                // taken as a click on the row (which would fold the project shut over the new prompt).
+                .overlay(alignment: .trailing) { trailing(count: model.filtering ? prompts.count : count) }
+                .draggable(LibraryItemRef(kind: .project, id: project.id)) { DragChip(title: project.name, color: project.color) }
+                .dropDestination(for: LibraryItemRef.self) { refs, _ in
+                    let ids = refs.filter { $0.kind == .prompt }.map(\.id)
+                    guard !ids.isEmpty else { return false }
+                    model.move(ids, to: project.id)
                     return true
                 } isTargeted: { targeted = $0 }
+                .modifier(SpringOpen(targeted: targeted, isOpen: unfolded) { model.toggleOpen(project: project.id) })
                 .contextMenu { ProjectMenu(project: project) }
-                .help("Double-click to rename. Right-click for more.")
+                .help("Click to open; new prompts go to the project you opened last. Double-click to rename. Drag prompts here to move them.")
                 .accessibilityAddTraits(.isButton)
 
                 if unfolded {
@@ -377,20 +396,41 @@ struct ProjectRow: View {
             }
         }
     }
+
+    private func trailing(count n: Int) -> some View {
+        let showPlus = hovering && model.renaming != .project(project.id)
+        return ZStack(alignment: .trailing) {
+            if n > 0 {
+                Text(n.formatted()).font(.system(size: 11).monospacedDigit()).foregroundStyle(Folio.slate)
+                    .opacity(showPlus ? 0 : 1)
+                    .allowsHitTesting(false)
+            }
+            Button { model.newPrompt(in: project.id) } label: {
+                Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
+            }
+            .buttonStyle(IconButtonStyle(size: 20))
+            .help("New prompt in \(project.name)")
+            .accessibilityLabel("New prompt in \(project.name)")
+            .opacity(showPlus ? 1 : 0)
+            .allowsHitTesting(showPlus)
+        }
+        .padding(.trailing, 6)
+        .onHover { if $0 { hovering = true } }
+    }
 }
 
 struct ProjectMenu: View {
     @Environment(AppModel.self) private var model
     let project: Project
     var body: some View {
-        Button("New Prompt in \(project.name)") { model.scopeForNew(project.id); model.newPrompt() }
+        Button("New Prompt in \(project.name)") { model.newPrompt(in: project.id) }
         Divider()
         Button("Rename Project") { model.renaming = .project(project.id) }
         Button("Edit Project…") { model.namingRequest = .init(kind: .editProject(project)) }
         Button("New Color") { var p = project; p.color = Palette.random(); model.save(p) }
         Menu("Move to Space") {
             ForEach(model.spaces) { s in
-                Button { var p = project; p.spaceID = s.id; model.save(p) } label: {
+                Button { model.move(project: project.id, toSpace: s.id) } label: {
                     if s.id == project.spaceID { Label(s.name, systemImage: "checkmark") } else { Text(s.name) }
                 }
             }
@@ -470,6 +510,7 @@ struct OutlinePromptRow: View {
     static let titleInset: CGFloat = 62
     var indent: CGFloat = OutlinePromptRow.titleInset
     @State private var hovering = false
+    @State private var targeted = false
 
     var body: some View {
         let selected = item.id == model.selectedID
@@ -500,11 +541,18 @@ struct OutlinePromptRow: View {
                 Capsule().fill(Folio.rubric).frame(width: 3, height: 14).padding(.leading, indent - 12)
             }
         }
+        .overlay(shape.strokeBorder(targeted ? Folio.rubric.opacity(0.7) : .clear, lineWidth: 1))
         .contentShape(shape)
         .id(item.id)
         .onHover { hovering = $0 }
         .onTapGesture { model.selectedID = item.id; model.requestFocus(.list) }
-        .draggable(String(item.id))
+        .draggable(LibraryItemRef(kind: .prompt, id: item.id)) { DragChip(title: item.title, color: model.project(item.projectID)?.color) }
+        .dropDestination(for: LibraryItemRef.self) { refs, _ in
+            let ids = refs.filter { $0.kind == .prompt && $0.id != item.id }.map(\.id)
+            guard model.scope != .trash, !ids.isEmpty else { return false }
+            model.move(ids, to: item.projectID)
+            return true
+        } isTargeted: { targeted = $0 && model.scope != .trash }
         .contextMenu { PromptRowMenu(item: item) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

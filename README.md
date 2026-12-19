@@ -29,7 +29,7 @@ Write a prompt once. Run it again in any live session, with the right context fi
 
 ## Write it once
 
-Prompts live in spaces and projects, on a page built for long text. A 4 MB spec opens instantly. Blanks are plain text you can read:
+Prompts live in spaces and projects, on a page built for long text. Drag prompts between projects and projects between spaces. A new prompt goes to the project you are working in, which the sidebar marks. A 4 MB spec opens instantly. Blanks are plain text you can read:
 
 | You write | You get |
 |---|---|
@@ -41,6 +41,8 @@ Prompts live in spaces and projects, on a page built for long text. A 4 MB spec 
 | `{{@branch}}` `{{@status}}` `{{@diff}}` `{{@folder}}` | read from the folder of the agent you send it to |
 
 `{{@diff}}` sends a diffstat and, when the change is small, the diff itself. It never inlines `.env` files, keys or anything named like a secret.
+
+Paste or drop images and files right where they belong in the text. Each one shows as a chip with its name, and a picture shows under its line. Iterum keeps its own copy. Copy and Run put the file's path in its place, which is what Claude Code, Codex and other agents open.
 
 Code goes in fenced blocks (```` ``` ````). Each block shows as one panel with its language, syntax colours and a **Copy** button that copies just the code. ⌥⌘C wraps the selected lines in a block, and Return after an opening fence closes it for you.
 

@@ -63,6 +63,9 @@ enum Snapshot {
                 // Incremental restyling must equal a fresh full pass: ITERUM_DEMO=hlcheck:<rounds>
                 HighlightCheck.run(rounds: Int(d.split(separator: ":").dropFirst().first ?? "300") ?? 300)
             case "interactcheck": InteractCheck.run()
+            case "editlab": EditLab.run()
+            case "libcheck": LibCheck.run()
+            case "attachcheck": AttachCheck.run()
             case "rename":
                 if let pr = model.projects.first { model.renaming = .project(pr.id) }
             default: break

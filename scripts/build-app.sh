@@ -22,7 +22,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-VERSION="0.7.0"
+VERSION="0.8.0"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 CONFIG="release"
 APP="dist/Iterum.app"; BUNDLE_ID="dev.thekeenest.iterum"; NAME="Iterum"
@@ -87,6 +87,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticTermination</key><false/>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>$BUNDLE_ID.library-item</string>
+      <key>UTTypeDescription</key><string>Iterum library item</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+    </dict>
+  </array>
   <key>NSAppleEventsUsageDescription</key><string>Iterum types your prompt into the Terminal or iTerm2 tab where the agent you picked is running.</string>
 </dict>
 </plist>
