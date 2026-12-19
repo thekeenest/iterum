@@ -51,7 +51,7 @@ function Nav() {
         <div className="ml-auto hidden md:flex items-center gap-7 text-[0.9rem] text-slate">
           <a className="no-underline hover:text-ink transition-colors" href="#write">Write</a>
           <a className="no-underline hover:text-ink transition-colors" href="#run">Run</a>
-          <a className="no-underline hover:text-ink transition-colors" href="#agents">For agents</a>
+          <a className="no-underline hover:text-ink transition-colors" href="#agents">MCP &amp; CLI</a>
           <a className="no-underline hover:text-ink transition-colors flex items-center gap-1.5" href={REPO}>
             <GitHubGlyph /> GitHub
           </a>
@@ -84,17 +84,13 @@ function Hero() {
           <motion.h1 className="display" {...enter(0.05)}>
             Write it once.
             <br />
-            <span className="inline-flex items-center gap-[0.2em] whitespace-nowrap">
-              <RepeatSign className="h-[0.72em] w-auto text-ink" title="repeat from here" />
-              Run it again.
-              <RepeatSign end className="h-[0.72em] w-auto text-ink" title="repeat to here" />
-            </span>
+            <span className="whitespace-nowrap">Run it again.</span>
           </motion.h1>
 
           <div className="lg:pt-6">
             <motion.p className="lede !text-[1.08rem]" {...enter(0.2)}>
-              A Mac library for the long prompts you give <strong>Claude Code, Codex</strong> and every agent after them. Fill the blanks, press{" "}
-              <span className="whitespace-nowrap"><kbd className="key !text-[0.8em] !min-w-0 !h-[1.6em] mx-0.5">⌘R</kbd>,</span> and Iterum types the prompt into the agent you pick.
+              <strong>The agent-native prompt library for Mac.</strong> Keep the long prompts you give Claude Code, Codex and every agent after them, fill their blanks, press{" "}
+              <span className="whitespace-nowrap"><kbd className="key !text-[0.8em] !min-w-0 !h-[1.6em] mx-0.5">⌘R</kbd>,</span> and Iterum types the prompt straight into the agent session you pick.
             </motion.p>
             <motion.div className="mt-8 flex flex-wrap items-center gap-3" {...enter(0.32)}>
               <DownloadButton />
@@ -221,8 +217,8 @@ function RunAnywhere() {
   return (
     <section id="run" className="relative py-24 sm:py-36 scroll-mt-16 border-t border-white/[0.06]">
       <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
-        <SectionHead title="Run it in the agent that's already open.">
-          <strong>Run</strong> lists the agent sessions on your Mac, in herdr, tmux, Terminal or iTerm2, and types the prompt into the ones you pick. Pick several with ⇥ to send one prompt to all of them, each with its own branch and diff.
+        <SectionHead title="Runs straight into your agents.">
+          Agent-native means no copy, paste and window-hunting. <strong>Run</strong> finds the agent sessions open on your Mac, in herdr, tmux, Terminal or iTerm2, and types the prompt into the ones you pick. Pick several with ⇥ to send one prompt to all of them, each with its own branch and diff.
         </SectionHead>
       </div>
 
@@ -327,8 +323,8 @@ function Reach() {
   return (
     <section id="agents" className="relative py-24 sm:py-36 border-t border-white/[0.06] scroll-mt-16">
       <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
-        <SectionHead title="Your agents can reach it too.">
-          An MCP server lets Claude Code, Codex and the rest search and save prompts in your library. Mark a prompt as an agent command and it becomes <span className="text-ink">/name</span>, with its blanks as arguments. And <strong>Harvest</strong> reads your local agent history to find the prompts you keep retyping.
+        <SectionHead title="And your agents reach back.">
+          Agent-native works both ways. Over MCP, Claude Code, Codex and the rest search, fill and save prompts in your library. Mark a prompt as an agent command and it becomes <span className="text-ink">/name</span>, with its blanks as arguments. And <strong>Harvest</strong> reads your local agent history to find the prompts you keep retyping.
         </SectionHead>
         <Reveal delay={0.05}>
           <div ref={ref} className="mt-14 rounded-[16px] bg-ground-deep shadow-[0_0_0_1px_rgb(255_255_255/0.07),0_30px_70px_-30px_rgb(0_0_0/0.8)] overflow-hidden">

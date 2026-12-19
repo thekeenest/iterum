@@ -6,7 +6,7 @@
 
 **Your best prompts, one keystroke from every agent.**
 
-A native Mac prompt library for people who work in Claude Code, Codex, Pi and every other coding agent.<br/>
+The agent-native prompt library for Mac, for people who work in Claude Code, Codex, Pi and every other coding agent.<br/>
 Write a prompt once. Run it again in any live session, with the right context filled in.
 
 <p>
