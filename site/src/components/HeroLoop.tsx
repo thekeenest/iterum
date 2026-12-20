@@ -129,14 +129,14 @@ export function HeroLoop() {
       <div className="flex items-stretch gap-3 sm:gap-5">
         <BandSign />
         <div className="relative flex-1 min-w-0 overflow-hidden rounded-[18px] bg-ground-deep/80 backdrop-blur-md shadow-[0_0_0_1px_rgb(255_255_255/0.07),0_40px_90px_-30px_rgb(0_0_0/0.85)]">
-          <div className="grid lg:grid-cols-[1.25fr_0.85fr_1.1fr] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.07]">
+          <div className="grid grid-cols-[minmax(0,1fr)] md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)_minmax(0,1.1fr)]">
             {/* The page */}
-            <div className="p-6 sm:p-7 lg:p-8">
+            <div className="p-5 sm:p-7 xl:p-8 md:col-span-2 xl:col-span-1">
               <div className="font-serif text-[1.65rem] leading-tight tracking-[-0.015em]">Ship a feature</div>
               <div className="mt-2 flex items-center gap-2 text-[0.78rem] text-slate">
-                <span className="size-2 rounded-full bg-[#3fb6a8]" />
-                Engineering / Daily Agent Work
-                <span className="ml-auto tnum text-ash">played {f.played}×</span>
+                <span className="size-2 shrink-0 rounded-full bg-[#3fb6a8]" />
+                <span className="truncate">Engineering / Daily Agent Work</span>
+                <span className="ml-auto shrink-0 tnum text-ash">played {f.played}×</span>
               </div>
               <div className="mt-6 space-y-3.5 font-serif text-[1.02rem] leading-[1.6] text-ink/90">
                 <p><span className="mono text-slate underline decoration-slate/40 underline-offset-4">{"{{> Staff Engineer}}"}</span></p>
@@ -149,16 +149,16 @@ export function HeroLoop() {
             </div>
 
             {/* Blanks */}
-            <div className="p-6 sm:p-7 lg:p-8 flex flex-col">
+            <div className="p-5 sm:p-7 xl:p-8 flex flex-col border-t xl:border-t-0 xl:border-l border-white/[0.07]">
               <Label>Blanks</Label>
               <Field name="feature" value={f.feature} typing={f.typing === "feature"} />
-              <Field name="stack" value="the existing code" hint="default" />
+              <Field name="stack" value="the existing code" hint="default" className="max-sm:hidden" />
               <Field name="scope" value={f.scope} typing={f.typing === "scope"} menu />
               <div className="mt-auto pt-6 flex items-center gap-2.5">
                 <motion.div
                   animate={{ backgroundColor: f.pressed ? "#B02E46" : "#8E2236" }}
                   transition={{ duration: 0.18 }}
-                  className="h-9 px-4 rounded-full flex items-center gap-2 text-[0.82rem] font-semibold text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.18)]"
+                  className="h-9 px-4 shrink-0 whitespace-nowrap rounded-full flex items-center gap-2 text-[0.82rem] font-semibold text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.18)]"
                 >
                   Run in 3
                   <span className="text-white/70 font-medium">⌘R</span>
@@ -168,7 +168,7 @@ export function HeroLoop() {
             </div>
 
             {/* Runs */}
-            <div className="p-6 sm:p-7 lg:p-8">
+            <div className="p-5 sm:p-7 xl:p-8 border-t md:border-l xl:border-t-0 border-white/[0.07]">
               <Label>Runs</Label>
               <ul className="mt-3 space-y-4">
                 {LANES.map((lane, i) => (
@@ -190,15 +190,15 @@ function Label({ children }: { children: string }) {
 
 function Blank({ name, extra = "" }: { name: string; extra?: string }) {
   return (
-    <span className="blank whitespace-nowrap">
+    <span className="blank sm:whitespace-nowrap">
       <span className="blank-brace">{"{{"}</span>{name}<span className="font-normal opacity-70">{extra}</span><span className="blank-brace">{"}}"}</span>
     </span>
   );
 }
 
-function Field({ name, value, typing = false, hint, menu = false }: { name: string; value: string; typing?: boolean; hint?: string; menu?: boolean }) {
+function Field({ name, value, typing = false, hint, menu = false, className = "" }: { name: string; value: string; typing?: boolean; hint?: string; menu?: boolean; className?: string }) {
   return (
-    <div className="mt-4">
+    <div className={`mt-4 ${className}`}>
       <div className="flex text-[0.75rem] text-slate">
         {name}
         {hint && <span className="ml-auto text-ash">{hint}</span>}
@@ -245,18 +245,21 @@ function LaneRow({ lane, status, reply, feature }: { lane: Lane; status: Status;
             </motion.span>
           </AnimatePresence>
         </div>
-        <AnimatePresence mode="wait">
-          <motion.p
-            key={line}
-            initial={{ opacity: 0, filter: "blur(4px)" }}
-            animate={{ opacity: 1, filter: "blur(0px)" }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-            className={`mt-0.5 text-[0.8rem] leading-snug ${status === "idle" ? "text-ash/70" : "text-slate"}`}
-          >
-            {line}
-          </motion.p>
-        </AnimatePresence>
+        {/* Two lines are held open while stacked, so a reply never moves the page under the reader. */}
+        <div className="max-xl:min-h-[2.2rem]">
+          <AnimatePresence mode="wait">
+            <motion.p
+              key={line}
+              initial={{ opacity: 0, filter: "blur(4px)" }}
+              animate={{ opacity: 1, filter: "blur(0px)" }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+              className={`mt-0.5 text-[0.8rem] leading-snug ${status === "idle" ? "text-ash/70" : "text-slate"}`}
+            >
+              {line}
+            </motion.p>
+          </AnimatePresence>
+        </div>
       </div>
     </li>
   );

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { useCalm } from "./calm";
 import { motion, useScroll, useTransform } from "motion/react";
 import { Mark, RepeatSign } from "./components/RepeatSign";
@@ -43,12 +43,12 @@ function Nav() {
         scrolled ? "bg-ground/75 backdrop-blur-xl shadow-[0_1px_0_rgb(255_255_255/0.06)]" : ""
       }`}
     >
-      <nav className="mx-auto max-w-[1240px] h-16 px-5 sm:px-8 flex items-center gap-6">
+      <nav className="mx-auto max-w-[77.5rem] h-16 px-5 sm:px-8 flex items-center gap-3 sm:gap-6">
         <a href="#top" className="flex items-center gap-2.5 no-underline">
           <Mark className="size-7" />
           <span className="font-serif text-[1.3rem] tracking-[-0.01em]">Iterum</span>
         </a>
-        <div className="ml-auto hidden md:flex items-center gap-7 text-[0.9rem] text-slate">
+        <div className="ml-auto hidden md:flex items-center gap-7 text-[0.9rem] text-slate [&>a]:py-2">
           <a className="no-underline hover:text-ink transition-colors" href="#write">Write</a>
           <a className="no-underline hover:text-ink transition-colors" href="#run">Run</a>
           <a className="no-underline hover:text-ink transition-colors" href="#agents">MCP &amp; CLI</a>
@@ -79,8 +79,8 @@ function Hero() {
       </div>
       <div className="absolute inset-x-0 bottom-0 h-56 -z-10 bg-gradient-to-b from-transparent to-ground" />
 
-      <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
-        <div className="grid lg:grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)] gap-x-14 gap-y-8 items-center">
+      <div className="mx-auto max-w-[77.5rem] px-5 sm:px-8">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)] gap-x-14 gap-y-8 items-center">
           <motion.h1 className="display" {...enter(0.05)}>
             Write it once.
             <br />
@@ -92,14 +92,14 @@ function Hero() {
               <strong>The agent-native prompt library for Mac.</strong> Keep the long prompts you give Claude Code, Codex and every agent after them, fill their blanks, press{" "}
               <span className="whitespace-nowrap"><kbd className="key !text-[0.8em] !min-w-0 !h-[1.6em] mx-0.5">⌘R</kbd>,</span> and Iterum types the prompt straight into the agent session you pick.
             </motion.p>
-            <motion.div className="mt-8 flex flex-wrap items-center gap-3" {...enter(0.32)}>
+            <motion.div className="cta mt-8 flex flex-wrap items-center gap-3" {...enter(0.32)}>
               <DownloadButton />
               <a className="ghost" href={REPO}>
                 <GitHubGlyph /> Source
               </a>
             </motion.div>
-            <motion.p className="mt-4 text-[0.8rem] text-slate/90" {...enter(0.4)}>
-              Free and open source. macOS 26, Apple silicon and Intel.
+            <motion.p className="mt-4 text-[0.8rem] text-slate/90 text-balance" {...enter(0.4)}>
+              Free and open source. macOS&nbsp;26, Apple silicon and Intel.
             </motion.p>
           </div>
         </div>
@@ -109,7 +109,7 @@ function Hero() {
           {...(reduce ? {} : { initial: { opacity: 0, y: 40 }, animate: { opacity: 1, y: 0 }, transition: { duration: 1.3, ease, delay: 0.55 } })}
         >
           <HeroLoop />
-          <p className="mt-4 text-center text-[0.75rem] text-ash">Demo prompt and agents. The blanks change on every repeat.</p>
+          <p className="mt-4 text-center text-[0.75rem] text-ash text-balance">Demo prompt and agents. The blanks change on every repeat.</p>
         </motion.div>
       </div>
     </section>
@@ -134,8 +134,8 @@ function Reveal({ children, className = "", delay = 0 }: { children: ReactNode; 
   );
 }
 
-/** A real screenshot that settles into place as it scrolls in. */
-function Shot({ src, alt, w, h, className = "", bare = false }: { src: string; alt: string; w: number; h: number; className?: string; bare?: boolean }) {
+/** A real screenshot that settles into place as it scrolls in. Phones get a close-up they can read, not the whole window shrunk. */
+function Shot({ src, alt, w, h, className = "", bare = false, phone }: { src: string; alt: string; w: number; h: number; className?: string; bare?: boolean; phone?: { src: string; w: number; h: number } }) {
   const ref = useRef<HTMLDivElement>(null);
   const reduce = useCalm();
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start end", "start 35%"] });
@@ -143,14 +143,17 @@ function Shot({ src, alt, w, h, className = "", bare = false }: { src: string; a
   const clip = useTransform(scrollYProgress, [0, 1], ["inset(6% 4% 6% 4% round 18px)", "inset(0% 0% 0% 0% round 14px)"]);
   return (
     <motion.div ref={ref} className={className} style={reduce ? undefined : { scale, clipPath: clip }}>
-      <img src={src} alt={alt} width={w} height={h} loading="eager" decoding="async" className={`w-full h-auto ${bare ? "drop-shadow-[0_30px_50px_rgb(0_0_0/0.6)]" : "shot"}`} />
+      <picture>
+        {phone && <source media="(max-width: 639px)" srcSet={phone.src} width={phone.w} height={phone.h} />}
+        <img src={src} alt={alt} width={w} height={h} loading="eager" decoding="async" className={`w-full h-auto ${bare ? "drop-shadow-[0_30px_50px_rgb(0_0_0/0.6)]" : "shot"}`} />
+      </picture>
     </motion.div>
   );
 }
 
 function SectionHead({ title, children, id }: { title: ReactNode; children: ReactNode; id?: string }) {
   return (
-    <Reveal className="max-w-[760px]">
+    <Reveal className="max-w-[47.5rem]">
       <h2 id={id} className="h2 scroll-mt-28">{title}</h2>
       <div className="lede mt-6">{children}</div>
     </Reveal>
@@ -171,13 +174,13 @@ const SYNTAX: [string, string][] = [
 function WriteOnce() {
   return (
     <section id="write" className="relative py-24 sm:py-36 scroll-mt-16">
-      <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
+      <div className="mx-auto max-w-[77.5rem] px-5 sm:px-8">
         <SectionHead title="A page built for the long prompt.">
           Prompts live in spaces and projects you define, on a page that stays instant with a 4&nbsp;MB spec. Paste screenshots and drop files right where they belong in the text; Run hands the agent their paths.
         </SectionHead>
-        <Shot className="mt-14 sm:mt-20" src="img/hero.webp" w={2880} h={1760} alt="Iterum's main window: the library on the left, a prompt with blanks on the page, and on the right its blanks, Copy and Run, and three runs into agents." />
+        <Shot className="mt-14 sm:mt-20 max-sm:max-w-[360px] max-sm:mx-auto" src="img/hero.webp" w={2880} h={1760} phone={{ src: "img/hero-phone.webp", w: 568, h: 916 }} alt="Iterum's main window: spaces, projects and prompts in the library, with the prompt Review this change open." />
 
-        <div className="mt-20 sm:mt-28 grid lg:grid-cols-[0.9fr_1.1fr] gap-12 lg:gap-20 items-start">
+        <div className="mt-20 sm:mt-28 grid grid-cols-1 lg:grid-cols-[0.9fr_1.1fr] gap-12 lg:gap-20 items-start">
           <Reveal>
             <h3 className="font-serif text-[clamp(1.75rem,2.6vw,2.4rem)] leading-[1.08] tracking-[-0.02em] max-w-[16ch]">Blanks are plain text you can read.</h3>
             <p className="body mt-5">
@@ -216,7 +219,7 @@ const STATES: [string, string, ReactNode][] = [
 function RunAnywhere() {
   return (
     <section id="run" className="relative py-24 sm:py-36 scroll-mt-16 border-t border-white/[0.06]">
-      <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
+      <div className="mx-auto max-w-[77.5rem] px-5 sm:px-8">
         <SectionHead title="Runs straight into your agents.">
           Agent-native means no copy, paste and window-hunting. <strong>Run</strong> finds the agent sessions open on your Mac, in herdr, tmux, Terminal or iTerm2, and types the prompt into the ones you pick. Pick several with ⇥ to send one prompt to all of them, each with its own branch and diff.
         </SectionHead>
@@ -224,9 +227,9 @@ function RunAnywhere() {
 
       <HarnessStaff />
 
-      <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
-        <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-14 lg:gap-24 items-center">
-          <Shot bare className="max-w-[460px] w-full mx-auto lg:mr-0" src="img/run-detail.webp" w={866} h={1180} alt="The Run in… picker: live agent sessions across harnesses, two picked, and Run in 2." />
+      <div className="mx-auto max-w-[77.5rem] px-5 sm:px-8">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-14 lg:gap-24 items-center">
+          <Shot bare className="max-w-[28.75rem] w-full mx-auto lg:mr-0" src="img/run-detail.webp" w={866} h={1180} alt="The Run in… picker: live agent sessions across harnesses, two picked, and Run in 2." />
           <Reveal>
             <h3 className="font-serif text-[clamp(1.6rem,2.3vw,2.1rem)] leading-[1.1] tracking-[-0.02em]">Know when it's done.</h3>
             <p className="body mt-4">Iterum follows each turn from the harness's own session records, not by scraping the screen.</p>
@@ -271,7 +274,7 @@ function HarnessStaff() {
 function FromAnywhere() {
   return (
     <section className="relative py-24 sm:py-36 border-t border-white/[0.06] overflow-hidden">
-      <div className="mx-auto max-w-[1240px] px-5 sm:px-8 grid lg:grid-cols-[0.8fr_1.2fr] gap-14 lg:gap-20 items-center">
+      <div className="mx-auto max-w-[77.5rem] px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-[0.8fr_1.2fr] gap-14 lg:gap-20 items-center">
         <div>
           <SectionHead title={<>From any app, <span className="whitespace-nowrap">in a keystroke.</span></>}>
             The Quick Panel opens over whatever you're in. Type a few letters, fill the blanks, and send it on.
@@ -290,7 +293,7 @@ function FromAnywhere() {
             </dl>
           </Reveal>
         </div>
-        <Shot src="img/quick-panel.webp" w={1520} h={940} alt="The Quick Panel: search on the left, the prompt with its blanks on the right, shortcuts along the bottom." />
+        <Shot className="max-sm:max-w-[360px] max-sm:mx-auto" src="img/quick-panel.webp" w={1520} h={940} phone={{ src: "img/quick-panel-phone.webp", w: 660, h: 866 }} alt="The Quick Panel: a search field over a list of prompts, with Ship a feature selected." />
       </div>
     </section>
   );
@@ -322,7 +325,7 @@ function Reach() {
   }, [reduce]);
   return (
     <section id="agents" className="relative py-24 sm:py-36 border-t border-white/[0.06] scroll-mt-16">
-      <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
+      <div className="mx-auto max-w-[77.5rem] px-5 sm:px-8">
         <SectionHead title="And your agents reach back.">
           Agent-native works both ways. Over MCP, Claude Code, Codex and the rest search, fill and save prompts in your library. Mark a prompt as an agent command and it becomes <span className="text-ink">/name</span>, with its blanks as arguments. And <strong>Harvest</strong> reads your local agent history to find the prompts you keep retyping.
         </SectionHead>
@@ -332,21 +335,21 @@ function Reach() {
               {[0, 1, 2].map((i) => <span key={i} className="size-3 rounded-full bg-white/[0.09]" />)}
               <span className="ml-3 text-[0.78rem] text-ash">zsh</span>
             </div>
-            <div className="p-6 sm:p-8 font-mono text-[0.84rem] sm:text-[0.92rem] leading-[1.9] overflow-x-auto">
+            <div className="p-5 sm:p-8 font-mono text-[0.84rem] sm:text-[0.92rem] leading-[1.6] lg:leading-[1.9] max-lg:space-y-3 overflow-x-auto">
               {TERM.map((t, i) => (
                 <motion.div
                   key={t.cmd}
                   initial={false}
                   animate={{ opacity: i < shown ? 1 : 0, x: i < shown ? 0 : -6 }}
                   transition={{ duration: 0.5, ease }}
-                  className="whitespace-pre"
+                  className="term-line"
                 >
                   <span className="text-wine select-none">❯ </span>
-                  <span className="text-ink">{t.cmd}</span>
-                  {t.note && <span className="text-ash">{"   # " + t.note}</span>}
+                  <span className="text-ink">{t.cmd.split(" ").map((w, j) => <Fragment key={j}>{j > 0 && " "}<span className="whitespace-nowrap">{w}</span></Fragment>)}</span>
+                  {t.note && <span className="text-ash max-lg:block max-lg:indent-0 lg:ml-[3ch]">{"# " + t.note}</span>}
                 </motion.div>
               ))}
-              <div className="whitespace-pre"><span className="text-wine select-none">❯ </span>{shown >= TERM.length && <span className="caret !bg-ink/70" />}</div>
+              <div className="term-line"><span className="text-wine select-none">❯ </span>{shown >= TERM.length && <span className="caret !bg-ink/70" />}</div>
             </div>
           </div>
         </Reveal>
@@ -367,7 +370,7 @@ const BENCH: [string, string, string][] = [
 function FastAndYours() {
   return (
     <section className="relative py-24 sm:py-36 border-t border-white/[0.06]">
-      <div className="mx-auto max-w-[1240px] px-5 sm:px-8 grid lg:grid-cols-2 gap-16 lg:gap-24">
+      <div className="mx-auto max-w-[77.5rem] px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-2 gap-16 lg:gap-24">
         <Reveal>
           <h2 className="h2">Fast at fifty thousand.</h2>
           <p className="body mt-5">With 50,000 prompts and one 4&nbsp;MB prompt in the library, on an M4. Swift, AppKit, TextKit&nbsp;2 and SQLite with FTS5. No dependencies.</p>
@@ -383,12 +386,12 @@ function FastAndYours() {
               ))}
             </tbody>
           </table>
-          <p className="mt-4 text-[0.8rem] text-ash">Check it on your Mac: <span className="mono text-slate">swift run -c release iterum-bench</span></p>
+          <p className="mt-4 text-[0.8rem] text-ash">Check it on your Mac: <span className="mono text-slate inline-block">swift run -c release iterum-bench</span></p>
         </Reveal>
         <Reveal delay={0.08}>
           <h2 className="h2">Yours, on your Mac.</h2>
           <p className="body mt-5">
-            Your library is one SQLite file and a folder of attachments in <span className="text-ink">~/Library/Application&nbsp;Support/Iterum</span>. There is no account and no telemetry, and Iterum makes no network calls.
+            Your library is one SQLite file and a folder of attachments in <span className="text-ink wrap-anywhere">~/Library/Application&nbsp;Support/Iterum</span>. There is no account and no telemetry, and Iterum makes no network calls.
           </p>
           <ul className="mt-10 space-y-0 divide-y divide-white/[0.07] border-y border-white/[0.07] text-[0.98rem]">
             {[
@@ -414,7 +417,7 @@ function Close() {
   return (
     <section className="relative isolate overflow-hidden py-28 sm:py-40 border-t border-white/[0.06]">
       <div className="absolute inset-0 -z-10 bg-[radial-gradient(70%_80%_at_50%_100%,#3a0d18_0%,#1a1211_55%,#161514_100%)]" />
-      <div className="mx-auto max-w-[1240px] px-5 sm:px-8 flex flex-col items-center text-center">
+      <div className="mx-auto max-w-[77.5rem] px-5 sm:px-8 flex flex-col items-center text-center">
         <Reveal className="flex items-center gap-6 sm:gap-10">
           <RepeatSign className="h-24 sm:h-36 w-auto text-ink" />
           <RepeatSign end className="h-24 sm:h-36 w-auto text-ink" />
@@ -440,10 +443,10 @@ function Close() {
 function Footer() {
   return (
     <footer className="border-t border-white/[0.06]">
-      <div className="mx-auto max-w-[1240px] px-5 sm:px-8 h-20 flex items-center gap-4 text-[0.82rem] text-ash">
+      <div className="mx-auto max-w-[77.5rem] px-5 sm:px-8 min-h-20 py-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.82rem] text-ash">
         <Mark className="size-5" />
         <span>Iterum</span>
-        <span className="ml-auto flex items-center gap-6">
+        <span className="sm:ml-auto flex items-center gap-5 sm:gap-6 max-sm:basis-full [&>a]:py-2.5">
           <a href={REPO} className="no-underline hover:text-ink transition-colors">GitHub</a>
           <a href={RELEASES} className="no-underline hover:text-ink transition-colors">Releases</a>
           <a href={`${REPO}/blob/main/LICENSE`} className="no-underline hover:text-ink transition-colors">MIT License</a>
