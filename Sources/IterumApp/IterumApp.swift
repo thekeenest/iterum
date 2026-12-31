@@ -101,6 +101,22 @@ struct IterumCommands: Commands {
             Button("Code Block") { NSApp.sendAction(#selector(PromptTextView.insertCodeBlock(_:)), to: nil, from: nil) }
                 .keyboardShortcut("c", modifiers: [.command, .option])
         }
+        CommandGroup(replacing: .textEditing) {
+            Menu("Find") {
+                Button("Find in Prompt…") { model.finder.open(fallback: model.query) }.keyboardShortcut("f")
+                Button("Find and Replace…") { model.finder.open(replace: true, fallback: model.query) }
+                    .keyboardShortcut("f", modifiers: [.command, .option])
+                Button("Find Next") { model.finder.next() }.keyboardShortcut("g")
+                Button("Find Previous") { model.finder.previous() }.keyboardShortcut("g", modifiers: [.command, .shift])
+                Button("Use Selection for Find") { model.finder.useSelection() }.keyboardShortcut("e")
+            }
+            .disabled(model.current == nil)
+            Menu("Transformations") {
+                Button("Make Upper Case") { NSApp.sendAction(#selector(NSResponder.uppercaseWord(_:)), to: nil, from: nil) }
+                Button("Make Lower Case") { NSApp.sendAction(#selector(NSResponder.lowercaseWord(_:)), to: nil, from: nil) }
+                Button("Capitalize") { NSApp.sendAction(#selector(NSResponder.capitalizeWord(_:)), to: nil, from: nil) }
+            }
+        }
         CommandGroup(replacing: .printItem) {}
         CommandGroup(after: .toolbar) {
             Picker("Finish", selection: Binding(get: { Variant.finish }, set: { Variant.set(finish: $0) })) {

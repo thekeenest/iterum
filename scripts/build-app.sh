@@ -22,7 +22,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-VERSION="0.8.0"
+VERSION="0.8.1"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 CONFIG="release"
 APP="dist/Iterum.app"; BUNDLE_ID="dev.thekeenest.iterum"; NAME="Iterum"

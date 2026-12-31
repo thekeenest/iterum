@@ -70,6 +70,7 @@ struct LibrarySidebar: View {
                     }
                     .padding(.horizontal, 6)
                     .padding(.bottom, 12)
+                    .background(EnclosingScrollView { DragAutoscroller.shared.scrollView = $0 })
                 }
                 .scrollIndicators(.never)
                 .focusable()
@@ -299,7 +300,7 @@ struct SpaceGroup: View {
             .modifier(SidebarRowChrome(selected: false, targeted: targeted))
             .onTapGesture(count: 2) { model.renaming = .space(space.id) }
             .onTapGesture { model.toggleFold(space: space.id) }
-            .dropDestination(for: LibraryItemRef.self) { refs, _ in drop(refs, projects: projects) } isTargeted: { targeted = $0 }
+            .dropDestination(for: LibraryItemRef.self) { refs, _ in drop(refs, projects: projects) } isTargeted: { targeted = $0; if $0 { DragAutoscroller.shared.dragActivity() } }
             .modifier(SpringOpen(targeted: targeted, isOpen: !folded) { model.toggleFold(space: space.id) })
             .contextMenu { SpaceMenu(space: space) }
             .help("Double-click to rename. Right-click for more.")
@@ -379,7 +380,7 @@ struct ProjectRow: View {
                     guard !ids.isEmpty else { return false }
                     model.move(ids, to: project.id)
                     return true
-                } isTargeted: { targeted = $0 }
+                } isTargeted: { targeted = $0; if $0 { DragAutoscroller.shared.dragActivity() } }
                 .modifier(SpringOpen(targeted: targeted, isOpen: unfolded) { model.toggleOpen(project: project.id) })
                 .contextMenu { ProjectMenu(project: project) }
                 .help("Click to open; new prompts go to the project you opened last. Double-click to rename. Drag prompts here to move them.")
@@ -552,7 +553,7 @@ struct OutlinePromptRow: View {
             guard model.scope != .trash, !ids.isEmpty else { return false }
             model.move(ids, to: item.projectID)
             return true
-        } isTargeted: { targeted = $0 && model.scope != .trash }
+        } isTargeted: { targeted = $0 && model.scope != .trash; if $0 { DragAutoscroller.shared.dragActivity() } }
         .contextMenu { PromptRowMenu(item: item) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

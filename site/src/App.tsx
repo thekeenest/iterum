@@ -176,7 +176,7 @@ function WriteOnce() {
     <section id="write" className="relative py-24 sm:py-36 scroll-mt-16">
       <div className="mx-auto max-w-[77.5rem] px-5 sm:px-8">
         <SectionHead title="A page built for the long prompt.">
-          Prompts live in spaces and projects you define, on a page that stays instant with a 4&nbsp;MB spec. Paste screenshots and drop files right where they belong in the text; Run hands the agent their paths.
+          Prompts live in spaces and projects you define, on a page that stays instant with a 4&nbsp;MB spec. Paste screenshots and drop files right where they belong in the text; Run hands the agent their paths. Drag a prompt to the edge of the list and the list scrolls to meet it.
         </SectionHead>
         <Shot className="mt-14 sm:mt-20 max-sm:max-w-[360px] max-sm:mx-auto" src="img/hero.webp" w={2880} h={1760} phone={{ src: "img/hero-phone.webp", w: 568, h: 916 }} alt="Iterum's main window: spaces, projects and prompts in the library, with the prompt Review this change open." />
 
@@ -201,8 +201,48 @@ function WriteOnce() {
             </dl>
           </Reveal>
         </div>
+
+        <div className="mt-20 sm:mt-28 grid grid-cols-1 lg:grid-cols-[0.9fr_1.1fr] gap-12 lg:gap-20 items-center">
+          <Reveal>
+            <h3 className="font-serif text-[clamp(1.75rem,2.6vw,2.4rem)] leading-[1.08] tracking-[-0.02em] max-w-[16ch]">Find, inside the prompt.</h3>
+            <p className="body mt-5">
+              <Kbd>⌘F</Kbd> marks every match as you type, and <Kbd>↩</Kbd> steps through them. Match case, whole words and regular expressions are one click each.
+            </p>
+            <p className="body mt-4">
+              <Kbd>⌥⌘F</Kbd> adds Replace. Rename a blank everywhere at once, and take it all back with one undo.
+            </p>
+          </Reveal>
+          <Reveal delay={0.08}>
+            <FindClip />
+          </Reveal>
+        </div>
       </div>
     </section>
+  );
+}
+
+function Kbd({ children }: { children: ReactNode }) {
+  return <span className="text-ink whitespace-nowrap">{children}</span>;
+}
+
+/** The find bar at work in the real app: silent, looping, and still for people who ask for less motion. */
+function FindClip() {
+  const reduce = useCalm();
+  return (
+    <video
+      className="shot w-full h-auto"
+      src="img/find.mp4"
+      poster="img/find-poster.webp"
+      width={1216}
+      height={900}
+      muted
+      loop
+      playsInline
+      autoPlay={!reduce}
+      controls={reduce}
+      preload="metadata"
+      aria-label="Iterum's find bar on the prompt Postgres 16 upgrade runbook: rollback is found ten times, a regular expression finds every blank, and the blank service is renamed to app in three places at once."
+    />
   );
 }
 

@@ -22,6 +22,14 @@ struct PageEditor: View {
                 .padding(.horizontal, inset)
                 .padding(.top, topPadding)
                 .padding(.bottom, 14)
+            if model.finder.visible {
+                FindBar()
+                    .frame(maxWidth: measure + 12, alignment: .leading)
+                    .padding(.leading, inset - 6)
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .offset(y: -6)))
+            }
             MarkdownEditor(
                 promptID: prompt.id,
                 initialText: prompt.body,
@@ -33,7 +41,8 @@ struct PageEditor: View {
                 onPasteImage: { data, ext in model.attach(imageData: data, ext: ext) },
                 onDropFiles: { model.attach(files: $0) },
                 resolveAttachment: { model.attachmentPath($0) },
-                onOpenAttachment: { name in model.attachmentPath(name).map { model.previewURL = URL(fileURLWithPath: $0) } }
+                onOpenAttachment: { name in model.attachmentPath(name).map { model.previewURL = URL(fileURLWithPath: $0) } },
+                finder: model.finder
             )
             .id(prompt.id)
         }

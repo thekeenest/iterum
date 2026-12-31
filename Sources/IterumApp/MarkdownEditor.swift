@@ -20,6 +20,8 @@ struct MarkdownEditor: NSViewRepresentable {
     /// The file behind a reference's name, for previews and Quick Look.
     var resolveAttachment: (String) -> String? = { _ in nil }
     var onOpenAttachment: (String) -> Void = { _ in }
+    /// Find in prompt, when this editor is the page's.
+    var finder: PromptFinder? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -43,8 +45,8 @@ struct MarkdownEditor: NSViewRepresentable {
         tv.isContinuousSpellCheckingEnabled = false
         tv.isAutomaticLinkDetectionEnabled = false
         tv.smartInsertDeleteEnabled = false
-        tv.usesFindBar = true
-        tv.isIncrementalSearchingEnabled = true
+        // Find is Iterum's own bar (FindBar.swift), on the page's measure.
+        tv.usesFindBar = false
         tv.drawsBackground = false
         tv.leftInset = inset
         tv.measure = measure
@@ -71,8 +73,21 @@ struct MarkdownEditor: NSViewRepresentable {
         tv.delegate = c
 
         scroll.documentView = tv
+        if let finder {
+            scroll.contentView.postsBoundsChangedNotifications = true
+            c.scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
+                                                                      object: scroll.contentView, queue: .main) { [weak finder] _ in
+                MainActor.assumeIsolated { finder?.viewportDidChange() }
+            }
+            DispatchQueue.main.async { finder.attach(tv) }
+        }
         DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
         return scroll
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator c: Coordinator) {
+        if let o = c.scrollObserver { NotificationCenter.default.removeObserver(o) }
+        if let tv = c.textView { c.parent.finder?.detach(tv) }
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -97,6 +112,10 @@ struct MarkdownEditor: NSViewRepresentable {
         private var pending: NSRange?
         private var pendingDelta = 0
         private var flushScheduled = false
+        var scrollObserver: NSObjectProtocol?
+        /// The text changed and the delegate has not heard: NSTextView's undo and redo change the text
+        /// without calling textDidChange, so an undone edit was shown but never saved.
+        private var unreported = false
 
         init(_ parent: MarkdownEditor) {
             self.parent = parent
@@ -122,7 +141,9 @@ struct MarkdownEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let tv = textView else { return }
             tv.needsDisplay = true   // code panels follow the layout
+            unreported = false
             parent.onChange(tv.string)
+            parent.finder?.textDidChange()
         }
 
         /// A plain-text view gives every typed character the same typing attributes. Restyling is
@@ -190,6 +211,7 @@ struct MarkdownEditor: NSViewRepresentable {
         /// vanished for as long as you kept typing.
         func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) {
             guard mask.contains(.editedCharacters) else { return }
+            unreported = true
             if var p = pending {
                 // Move the earlier range through this edit, then cover both.
                 let oldEnd = range.location + range.length - delta
@@ -207,6 +229,12 @@ struct MarkdownEditor: NSViewRepresentable {
 
         func flush() {
             flushScheduled = false
+            if unreported, let tv = textView {
+                unreported = false
+                tv.needsDisplay = true
+                parent.onChange(tv.string)
+                parent.finder?.textDidChange()
+            }
             guard let s = textView?.textStorage, let edited = pending else { return }
             // Leave text being composed (input methods, press-and-hold accents) alone until it is committed.
             if textView?.hasMarkedText() == true { return }
@@ -251,6 +279,8 @@ final class PromptTextView: NSTextView {
     var copiedBlock: Int?
     /// Chips and image previews drawn last, for clicks.
     var attachmentHits: [AttachmentHit] = []
+    /// The match Find is on, outlined in the accent.
+    var findCurrent: NSRange? { didSet { if findCurrent != oldValue { needsDisplay = true } } }
 
     override var textContainerOrigin: NSPoint {
         NSPoint(x: leftInset, y: textContainerInset.height)
@@ -381,6 +411,7 @@ final class PromptTextView: NSTextView {
         super.draw(dirtyRect)
         drawCodePanels(in: dirtyRect)
         drawAttachments(in: dirtyRect)
+        drawFindCurrent(in: dirtyRect)
     }
 
     /// One outlined panel per code block, from the fragments TextKit 2 has laid out in the viewport.
@@ -857,6 +888,10 @@ final class Highlighter {
         for ref in InlineAttachments.refs(in: s.string, range: range) where !ref.label.isEmpty {
             if fences.contains(where: { NSLocationInRange(ref.range.location, $0.range) }) { continue }
             let r = ref.range
+            // Air between the words before a chip and the chip itself.
+            if r.location > 0, ns.character(at: r.location - 1) == 32 {
+                s.addAttribute(.kern, value: 4, range: NSRange(location: r.location - 1, length: 1))
+            }
             s.addAttributes([.font: Highlighter.hiddenFont, .foregroundColor: NSColor.clear], range: r)
             s.removeAttribute(.underlineStyle, range: r)
             s.removeAttribute(.backgroundColor, range: r)

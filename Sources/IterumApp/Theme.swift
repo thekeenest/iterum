@@ -130,6 +130,9 @@ enum Folio {
     static let nsRubric = dyn { Wine.text }
     static let nsWash = dyn({ s.ink }, alpha: (s.washAlpha.light, s.washAlpha.dark))
     static let nsSelection = dyn({ Wine.text }, alpha: (0.16, 0.28))
+    /// Find in prompt: every match gets a neutral mark, the current one the accent.
+    static let nsFindMatch = dyn({ s.ink }, alpha: (0.11, 0.16))
+    static let nsFindCurrent = dyn({ Wine.text }, alpha: (0.24, 0.38))
     /// Code blocks: one quiet panel, and four muted inks for syntax. Rubric stays reserved for blanks.
     static let nsCodePanel = dyn({ s.ink }, alpha: (0.035, 0.045))
     static let nsCodeHeader = dyn({ s.ink }, alpha: (0.04, 0.05))

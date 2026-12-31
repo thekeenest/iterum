@@ -22,6 +22,8 @@ final class AppModel {
     var current: Prompt?
     var attachments: [Attachment] = []
     var liveStats = LiveStats()
+    /// Find in the open prompt (⌘F).
+    let finder = PromptFinder()
     /// The margin apparatus for the open prompt, refreshed on load and on each (debounced) save.
     var blanks: [Template.Variable] = []
     var includes: [String] = []

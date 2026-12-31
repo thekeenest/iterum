@@ -97,3 +97,91 @@ final class StoreTests: XCTestCase {
         XCTAssertLessThan(listTime, 0.6)
     }
 }
+
+final class TextSearchTests: XCTestCase {
+    func testPlainIgnoresCaseAndEscapes() {
+        let text = "Fix {{scope}} and Scope. a.b axb"
+        guard case .matches(let r, _) = TextSearch("scope").run(in: text) else { return XCTFail() }
+        XCTAssertEqual(r.count, 2)
+        guard case .matches(let d, _) = TextSearch("a.b").run(in: text) else { return XCTFail() }
+        XCTAssertEqual(d, [NSRange(location: 25, length: 3)])
+        guard case .matches(let c, _) = TextSearch("scope", matchCase: true).run(in: text) else { return XCTFail() }
+        XCTAssertEqual(c.count, 1)
+    }
+
+    func testWholeWordAtPunctuationEdges() {
+        let text = "{{scope}} scoped telescope scope_x scope"
+        guard case .matches(let r, _) = TextSearch("scope", wholeWord: true).run(in: text) else { return XCTFail() }
+        XCTAssertEqual(r.map { (text as NSString).substring(with: $0) }, ["scope", "scope"])
+        XCTAssertEqual(r.first?.location, 2)
+        guard case .matches(let b, _) = TextSearch("{{scope", wholeWord: true).run(in: text) else { return XCTFail() }
+        XCTAssertEqual(b.count, 1)
+    }
+
+    func testRegexInvalidEmptyAndZeroLength() {
+        XCTAssertEqual(TextSearch("").run(in: "abc"), .empty)
+        XCTAssertEqual(TextSearch("(", regex: true).run(in: "abc"), .invalidPattern)
+        guard case .matches(let z, _) = TextSearch("x*", regex: true).run(in: "abc") else { return XCTFail() }
+        XCTAssertTrue(z.isEmpty)
+        guard case .matches(let l, _) = TextSearch("^- ", regex: true).run(in: "- a\n- b\nc - d") else { return XCTFail() }
+        XCTAssertEqual(l.count, 2)
+    }
+
+    func testReplaceLiteralAndTemplate() {
+        let s = TextSearch("$1", matchCase: true)
+        guard case .matches(let r, _) = s.run(in: "cost $1 or $1") else { return XCTFail() }
+        XCTAssertEqual(s.replacingAll(r, in: "cost $1 or $1", with: "$2").text, "cost $2 or $2")
+        let re = TextSearch(#"(\w+)@(\w+)"#, regex: true)
+        let text = "mail ada@lab and bob@home"
+        guard case .matches(let m, _) = re.run(in: text) else { return XCTFail() }
+        XCTAssertEqual(re.replacingAll(m, in: text, with: "$2:$1").text, "mail lab:ada and home:bob")
+        let w = TextSearch("cat", wholeWord: true)
+        guard case .matches(let wm, _) = w.run(in: "cat concat cat") else { return XCTFail() }
+        XCTAssertEqual(w.replacingAll(wm, in: "cat concat cat", with: "dog").text, "dog concat dog")
+    }
+
+    func testCapAndLargeText() {
+        let big = String(repeating: "token ", count: 200_000)
+        let t0 = Date()
+        guard case .matches(let r, let capped) = TextSearch("token").run(in: big, limit: 50_000) else { return XCTFail() }
+        XCTAssertEqual(r.count, 50_000); XCTAssertTrue(capped)
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 1.0)
+    }
+}
+
+final class EdgeScrollTests: XCTestCase {
+    // A list from y 0 (bottom) to y 600 (top), window coordinates, 48 pt bands.
+    func depth(_ y: Double) -> Double { EdgeScroll.depth(pointerY: y, listMinY: 0, listMaxY: 600, band: 48) }
+
+    func testDepthBands() {
+        XCTAssertEqual(depth(300), 0)
+        XCTAssertEqual(depth(552), 0)                    // inner edge of the top band
+        XCTAssertEqual(depth(600), -1, accuracy: 1e-9)   // the top edge
+        XCTAssertEqual(depth(0), 1, accuracy: 1e-9)      // the bottom edge
+        XCTAssertLessThan(depth(580), 0)
+        XCTAssertGreaterThan(depth(20), 0)
+        XCTAssertEqual(depth(2000), -3)                  // far past the top: capped
+        XCTAssertEqual(depth(-2000), 3)
+        // A short list gets narrower bands, so its middle never scrolls.
+        XCTAssertEqual(EdgeScroll.depth(pointerY: 50, listMinY: 0, listMaxY: 100, band: 48), 0)
+    }
+
+    func testSpeedGrowsWithDepth() {
+        XCTAssertLessThan(EdgeScroll.speed(depth: 0.2), EdgeScroll.speed(depth: 0.8))
+        XCTAssertLessThan(EdgeScroll.speed(depth: 1), EdgeScroll.speed(depth: 2))
+        XCTAssertEqual(EdgeScroll.speed(depth: -1.5), EdgeScroll.speed(depth: 1.5))
+    }
+
+    func testScrollsUpAndDownInBothGeometries() {
+        // Flipped document (SwiftUI's): offset 0 is the top, so the top band lowers the offset.
+        XCTAssertLessThan(EdgeScroll.offset(from: 500, maxOffset: 1000, depth: -1, dt: 0.1, flipped: true), 500)
+        XCTAssertGreaterThan(EdgeScroll.offset(from: 500, maxOffset: 1000, depth: 1, dt: 0.1, flipped: true), 500)
+        // Unflipped: the opposite.
+        XCTAssertGreaterThan(EdgeScroll.offset(from: 500, maxOffset: 1000, depth: -1, dt: 0.1, flipped: false), 500)
+        XCTAssertLessThan(EdgeScroll.offset(from: 500, maxOffset: 1000, depth: 1, dt: 0.1, flipped: false), 500)
+        // Clamped at both ends, and still outside the bands.
+        XCTAssertEqual(EdgeScroll.offset(from: 5, maxOffset: 1000, depth: -3, dt: 0.05, flipped: true), 0)
+        XCTAssertEqual(EdgeScroll.offset(from: 995, maxOffset: 1000, depth: 3, dt: 0.05, flipped: true), 1000)
+        XCTAssertEqual(EdgeScroll.offset(from: 500, maxOffset: 1000, depth: 0, dt: 0.1, flipped: true), 500)
+    }
+}
